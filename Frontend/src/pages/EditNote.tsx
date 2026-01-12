@@ -30,7 +30,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { ArrowLeft, Pin, Users, Plus, X, MoreVertical, Trash2, History, Settings } from 'lucide-react';
+import { ArrowLeft, Pin, Users, Plus, X, MoreVertical, Trash2, History, Settings, Pencil } from 'lucide-react';
 import { useNote, useUpdateNote, useTogglePinNote, useAddCollaborator, useRemoveCollaborator, useDeleteNote } from '@/hooks/api/useNotes';
 import { toast } from 'sonner';
 import { LoadingSpinner } from '@/components/LoadingSpinner';
@@ -336,18 +336,23 @@ export default function EditNote() {
                 <ArrowLeft className="h-4 w-4 mr-2" />
                 Back
               </Button>
-              <Input
-                value={title}
-                onChange={(e) => handleTitleChange(e.target.value)}
-                placeholder="Untitled Note"
-                className="text-2xl font-bold border-none shadow-none focus-visible:ring-0 px-0 h-auto flex-1 min-w-0 text-foreground"
-              />
+              <div className="flex-1 min-w-0 group">
+                <Input
+                  value={title}
+                  onChange={(e) => handleTitleChange(e.target.value)}
+                  placeholder="Untitled Note"
+                  className="text-2xl font-bold border-0 border-b-2 border-dashed border-muted-foreground/20 shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 focus:border-primary focus:border-solid px-1 h-auto text-foreground bg-transparent hover:border-muted-foreground/40 rounded-none transition-all cursor-text"
+                />
+              </div>
             </div>
+            {/* Separator */}
+            <div className="h-6 w-px bg-border mx-2" />
             <div className="flex items-center gap-2">
               <Button
                 variant={note.isPinned ? 'default' : 'outline'}
                 size="sm"
                 onClick={handlePinToggle}
+                title={note.isPinned ? 'Unpin note' : 'Pin note'}
               >
                 <Pin className={`h-4 w-4 ${note.isPinned ? 'fill-current' : ''}`} />
               </Button>

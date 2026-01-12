@@ -3,7 +3,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Separator } from '@/components/ui/separator';
-import { Bell, Users } from 'lucide-react';
+import { Bell, Users, Info } from 'lucide-react';
 import { useUpdateNoteSettings } from '@/hooks/api/useNotes';
 import { toast } from 'sonner';
 import type { Note } from '@/types/note.types';
@@ -17,19 +17,16 @@ const defaultSettings = {
   notifications: {
     joinLeave: true,
     collaboratorChanges: true,
-    liveEdits: true,
-    cursorMoves: true,
   },
   realTime: {
     showCursors: true,
-    showSelections: true,
     showPresence: true,
   },
 };
 
 export function NoteSettings({ note, noteId }: NoteSettingsProps) {
   const updateNoteSettings = useUpdateNoteSettings();
-  
+
   const [notificationSettings, setNotificationSettings] = useState(
     note.settings?.notifications || defaultSettings.notifications
   );
@@ -48,7 +45,7 @@ export function NoteSettings({ note, noteId }: NoteSettingsProps) {
   const handleNotificationChange = async (key: keyof typeof notificationSettings, value: boolean) => {
     const updated = { ...notificationSettings, [key]: value };
     setNotificationSettings(updated);
-    
+
     try {
       await updateNoteSettings.mutateAsync({
         noteId,
@@ -56,10 +53,9 @@ export function NoteSettings({ note, noteId }: NoteSettingsProps) {
           notifications: updated,
         },
       });
-      toast.success('Notification settings updated');
+      toast.success('Settings updated');
     } catch (error) {
-      toast.error('Failed to update notification settings');
-      // Revert on error
+      toast.error('Failed to update settings');
       setNotificationSettings(notificationSettings);
     }
   };
@@ -67,7 +63,7 @@ export function NoteSettings({ note, noteId }: NoteSettingsProps) {
   const handleRealTimeChange = async (key: keyof typeof realTimeSettings, value: boolean) => {
     const updated = { ...realTimeSettings, [key]: value };
     setRealTimeSettings(updated);
-    
+
     try {
       await updateNoteSettings.mutateAsync({
         noteId,
@@ -75,33 +71,43 @@ export function NoteSettings({ note, noteId }: NoteSettingsProps) {
           realTime: updated,
         },
       });
-      toast.success('Real-time settings updated');
+      toast.success('Settings updated');
     } catch (error) {
-      toast.error('Failed to update real-time settings');
-      // Revert on error
+      toast.error('Failed to update settings');
       setRealTimeSettings(realTimeSettings);
     }
   };
 
   return (
     <div className="space-y-4">
+      {/* Info Banner */}
+      <div className="flex items-start gap-3 p-3 rounded-lg bg-primary/5 border border-primary/20">
+        <Info className="h-5 w-5 text-primary shrink-0 mt-0.5" />
+        <div className="text-sm">
+          <p className="font-medium text-foreground">Personal Settings</p>
+          <p className="text-muted-foreground">
+            These settings are saved for your account only. Other collaborators have their own settings.
+          </p>
+        </div>
+      </div>
+
       {/* Notification Settings */}
       <Card>
-        <CardHeader>
+        <CardHeader className="pb-3">
           <div className="flex items-center gap-2">
-            <Bell className="h-5 w-5" />
-            <CardTitle>Notification Settings</CardTitle>
+            <Bell className="h-5 w-5 text-primary" />
+            <CardTitle className="text-lg">Notifications</CardTitle>
           </div>
           <CardDescription>
-            Control what notifications you receive during collaboration
+            Control what notifications you receive for this note
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="flex items-center justify-between">
             <div className="space-y-0.5">
-              <Label htmlFor="joinLeave">Join/Leave Notifications</Label>
+              <Label htmlFor="joinLeave">Join/Leave Alerts</Label>
               <p className="text-sm text-muted-foreground">
-                Get notified when users join or leave a note
+                Get notified when users join or leave this note
               </p>
             </div>
             <Switch
@@ -126,48 +132,18 @@ export function NoteSettings({ note, noteId }: NoteSettingsProps) {
               disabled={updateNoteSettings.isPending}
             />
           </div>
-          <Separator />
-          <div className="flex items-center justify-between">
-            <div className="space-y-0.5">
-              <Label htmlFor="liveEdits">Live Edits</Label>
-              <p className="text-sm text-muted-foreground">
-                Get notified when someone is actively editing
-              </p>
-            </div>
-            <Switch
-              id="liveEdits"
-              checked={notificationSettings.liveEdits}
-              onCheckedChange={(checked) => handleNotificationChange('liveEdits', checked)}
-              disabled={updateNoteSettings.isPending}
-            />
-          </div>
-          <Separator />
-          <div className="flex items-center justify-between">
-            <div className="space-y-0.5">
-              <Label htmlFor="cursorMoves">Cursor Moves</Label>
-              <p className="text-sm text-muted-foreground">
-                Get notified when collaborators move their cursors
-              </p>
-            </div>
-            <Switch
-              id="cursorMoves"
-              checked={notificationSettings.cursorMoves}
-              onCheckedChange={(checked) => handleNotificationChange('cursorMoves', checked)}
-              disabled={updateNoteSettings.isPending}
-            />
-          </div>
         </CardContent>
       </Card>
 
       {/* Real-Time Collaboration Settings */}
       <Card>
-        <CardHeader>
+        <CardHeader className="pb-3">
           <div className="flex items-center gap-2">
-            <Users className="h-5 w-5" />
-            <CardTitle>Real-Time Collaboration</CardTitle>
+            <Users className="h-5 w-5 text-primary" />
+            <CardTitle className="text-lg">Real-Time Display</CardTitle>
           </div>
           <CardDescription>
-            Control what you see during real-time collaboration
+            Control what you see during collaboration
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -175,7 +151,7 @@ export function NoteSettings({ note, noteId }: NoteSettingsProps) {
             <div className="space-y-0.5">
               <Label htmlFor="showCursors">Show Cursors</Label>
               <p className="text-sm text-muted-foreground">
-                Display other users' cursor positions
+                Display other users' cursor positions in the editor
               </p>
             </div>
             <Switch
@@ -188,24 +164,9 @@ export function NoteSettings({ note, noteId }: NoteSettingsProps) {
           <Separator />
           <div className="flex items-center justify-between">
             <div className="space-y-0.5">
-              <Label htmlFor="showSelections">Show Selections</Label>
+              <Label htmlFor="showPresence">Show Active Users</Label>
               <p className="text-sm text-muted-foreground">
-                Display other users' text selections
-              </p>
-            </div>
-            <Switch
-              id="showSelections"
-              checked={realTimeSettings.showSelections}
-              onCheckedChange={(checked) => handleRealTimeChange('showSelections', checked)}
-              disabled={updateNoteSettings.isPending}
-            />
-          </div>
-          <Separator />
-          <div className="flex items-center justify-between">
-            <div className="space-y-0.5">
-              <Label htmlFor="showPresence">Show Presence</Label>
-              <p className="text-sm text-muted-foreground">
-                Display who is currently viewing the note
+                Display who is currently viewing this note
               </p>
             </div>
             <Switch
@@ -220,4 +181,3 @@ export function NoteSettings({ note, noteId }: NoteSettingsProps) {
     </div>
   );
 }
-

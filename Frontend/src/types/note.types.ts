@@ -25,12 +25,9 @@ export interface Note {
     notifications: {
       joinLeave: boolean;
       collaboratorChanges: boolean;
-      liveEdits: boolean;
-      cursorMoves: boolean;
     };
     realTime: {
       showCursors: boolean;
-      showSelections: boolean;
       showPresence: boolean;
     };
   };

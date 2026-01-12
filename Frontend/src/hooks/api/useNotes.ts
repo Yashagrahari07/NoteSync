@@ -48,7 +48,7 @@ export const useNotes = (params?: NotesQueryParams) => {
         if (params.limit) queryParams.append('limit', params.limit.toString());
         if (params.sortBy) queryParams.append('sortBy', params.sortBy);
         if (params.sortOrder) queryParams.append('sortOrder', params.sortOrder.toString());
-        
+
         const data = await apiClient.get<ApiResponse<Note[]>>(`/notes/search?${queryParams.toString()}`);
         return data.data || [];
       } else {
@@ -60,7 +60,7 @@ export const useNotes = (params?: NotesQueryParams) => {
         if (params?.limit) queryParams.append('limit', params.limit.toString());
         if (params?.sortBy) queryParams.append('sortBy', params.sortBy);
         if (params?.sortOrder) queryParams.append('sortOrder', params.sortOrder.toString());
-        
+
         const url = queryParams.toString() ? `/notes?${queryParams.toString()}` : '/notes';
         const data = await apiClient.get<ApiResponse<Note[]>>(url);
         return data.data || [];
@@ -83,7 +83,7 @@ export const useNote = (noteId: string) => {
 
 export const useCreateNote = () => {
   const queryClient = useQueryClient();
-  
+
   return useMutation<Note, Error, CreateNoteData>({
     mutationFn: async (noteData: CreateNoteData) => {
       const data = await apiClient.post<ApiResponse<Note>>('/notes', noteData);
@@ -98,7 +98,7 @@ export const useCreateNote = () => {
 
 export const useUpdateNote = () => {
   const queryClient = useQueryClient();
-  
+
   return useMutation<Note, Error, { noteId: string } & UpdateNoteData>({
     mutationFn: async ({ noteId, ...updates }) => {
       const data = await apiClient.put<ApiResponse<Note>>(`/notes/${noteId}`, updates);
@@ -109,9 +109,9 @@ export const useUpdateNote = () => {
       // Optimistically update the note cache without refetching
       // This prevents socket reconnection issues
       queryClient.setQueryData(['notes', variables.noteId], updatedNote);
-      
+
       // Invalidate the list query to update the note in the list (but don't refetch current note)
-      queryClient.invalidateQueries({ 
+      queryClient.invalidateQueries({
         queryKey: ['notes'],
         exact: false,
         refetchType: 'none' // Don't refetch, just update cache
@@ -122,7 +122,7 @@ export const useUpdateNote = () => {
 
 export const useDeleteNote = () => {
   const queryClient = useQueryClient();
-  
+
   return useMutation<void, Error, string>({
     mutationFn: async (noteId: string) => {
       await apiClient.delete(`/notes/${noteId}`);
@@ -135,7 +135,7 @@ export const useDeleteNote = () => {
 
 export const useTogglePinNote = () => {
   const queryClient = useQueryClient();
-  
+
   return useMutation<Note, Error, string>({
     mutationFn: async (noteId: string) => {
       const data = await apiClient.patch<ApiResponse<Note>>(`/notes/${noteId}/pin`);
@@ -150,7 +150,7 @@ export const useTogglePinNote = () => {
 
 export const useAddCollaborator = () => {
   const queryClient = useQueryClient();
-  
+
   return useMutation<Note, Error, { noteId: string; email: string }>({
     mutationFn: async ({ noteId, email }) => {
       const data = await apiClient.post<ApiResponse<Note>>(`/notes/${noteId}/collaborators`, { email });
@@ -166,7 +166,7 @@ export const useAddCollaborator = () => {
 
 export const useRemoveCollaborator = () => {
   const queryClient = useQueryClient();
-  
+
   return useMutation<Note, Error, { noteId: string; collaboratorId: string }>({
     mutationFn: async ({ noteId, collaboratorId }) => {
       const data = await apiClient.delete<ApiResponse<Note>>(`/notes/${noteId}/collaborators/${collaboratorId}`);
@@ -184,19 +184,16 @@ interface NoteSettings {
   notifications: {
     joinLeave: boolean;
     collaboratorChanges: boolean;
-    liveEdits: boolean;
-    cursorMoves: boolean;
   };
   realTime: {
     showCursors: boolean;
-    showSelections: boolean;
     showPresence: boolean;
   };
 }
 
 export const useUpdateNoteSettings = () => {
   const queryClient = useQueryClient();
-  
+
   return useMutation<Note, Error, { noteId: string; settings: Partial<NoteSettings> }>({
     mutationFn: async ({ noteId, settings }) => {
       const data = await apiClient.put<ApiResponse<Note>>(`/notes/${noteId}/settings`, { settings });

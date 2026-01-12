@@ -43,7 +43,7 @@ exports.getAllNotes = async (userId, options = {}) => {
     sortBy = 'updatedOn',
     sortOrder = -1,
     filterType = 'all', // 'all' | 'owned' | 'shared'
-    isPinned = undefined // boolean | undefined
+    isPinned = undefined // boolean | undefined - now per-user
   } = options;
 
   let query = {};
@@ -65,17 +65,38 @@ exports.getAllNotes = async (userId, options = {}) => {
     };
   }
 
-  // Add pinned filter if specified
-  if (isPinned !== undefined) {
-    query.isPinned = isPinned;
-  }
-
-  return await Note.find(query)
-    .select('title content description tags isPinned updatedOn owner collaborators userId quote settings')
+  // Get notes first
+  let notes = await Note.find(query)
+    .select('title content description tags updatedOn owner collaborators userId quote')
     .sort({ [sortBy]: sortOrder })
     .skip((page - 1) * limit)
     .limit(limit)
     .lean();
+
+  // Get user's preferences for these notes
+  const noteIds = notes.map(n => n._id);
+  const UserNotePreferencesService = require('./userNotePreferences.service');
+  const prefsMap = await UserNotePreferencesService.getPreferencesForNotes(userId, noteIds);
+
+  // Merge preferences into notes
+  notes = notes.map(note => {
+    const prefs = prefsMap[note._id.toString()];
+    return {
+      ...note,
+      isPinned: prefs?.isPinned || false,
+      settings: prefs?.settings || {
+        notifications: { joinLeave: true, collaboratorChanges: true },
+        realTime: { showCursors: true, showPresence: true }
+      }
+    };
+  });
+
+  // Filter by isPinned if specified (now per-user)
+  if (isPinned !== undefined) {
+    notes = notes.filter(n => n.isPinned === isPinned);
+  }
+
+  return notes;
 };
 
 exports.searchNotes = async (userId, query, filters = {}) => {
@@ -203,22 +224,13 @@ exports.getNoteById = async (id, userId) => {
       return null;
     }
 
-    // Ensure settings exist with defaults if not present (for backward compatibility)
-    if (!note.settings) {
-      note.settings = {
-        notifications: {
-          joinLeave: true,
-          collaboratorChanges: true,
-          liveEdits: true,
-          cursorMoves: true
-        },
-        realTime: {
-          showCursors: true,
-          showSelections: true,
-          showPresence: true
-        }
-      };
-    }
+    // Get user's preferences for this note
+    const UserNotePreferencesService = require('./userNotePreferences.service');
+    const prefs = await UserNotePreferencesService.getPreferences(userId, id);
+
+    // Merge per-user preferences into note
+    note.isPinned = prefs.isPinned;
+    note.settings = prefs.settings;
 
     return note;
   } catch (err) {
@@ -370,6 +382,7 @@ exports.removeCollaborator = async (noteId, collaboratorId, userId) => {
 };
 
 exports.togglePinNote = async (noteId, userId) => {
+  // Verify user has access to this note
   const note = await Note.findOne({
     _id: noteId,
     $or: [{ userId }, { "collaborators.userId": userId }],
@@ -377,14 +390,19 @@ exports.togglePinNote = async (noteId, userId) => {
 
   if (!note) return null;
 
-  note.isPinned = !note.isPinned;
-  await note.save();
+  // Use per-user preferences for pinning
+  const UserNotePreferencesService = require('./userNotePreferences.service');
+  const prefs = await UserNotePreferencesService.togglePin(userId, noteId);
 
-  return note.toObject();
+  return {
+    ...note.toObject(),
+    isPinned: prefs.isPinned
+  };
 };
 
-// Update note settings
+// Update note settings (now per-user)
 exports.updateNoteSettings = async (noteId, userId, settings) => {
+  // Verify user has access to this note
   const note = await Note.findOne({
     _id: noteId,
     $or: [{ userId }, { "collaborators.userId": userId }],
@@ -394,38 +412,12 @@ exports.updateNoteSettings = async (noteId, userId, settings) => {
     throw new Error("Note not found or unauthorized");
   }
 
-  // Merge settings with existing settings
-  if (!note.settings) {
-    note.settings = {
-      notifications: {
-        joinLeave: true,
-        collaboratorChanges: true,
-        liveEdits: true,
-        cursorMoves: true
-      },
-      realTime: {
-        showCursors: true,
-        showSelections: true,
-        showPresence: true
-      }
-    };
-  }
+  // Use per-user preferences for settings
+  const UserNotePreferencesService = require('./userNotePreferences.service');
+  const prefs = await UserNotePreferencesService.updateSettings(userId, noteId, settings);
 
-  if (settings.notifications) {
-    note.settings.notifications = {
-      ...note.settings.notifications,
-      ...settings.notifications
-    };
-  }
-
-  if (settings.realTime) {
-    note.settings.realTime = {
-      ...note.settings.realTime,
-      ...settings.realTime
-    };
-  }
-
-  await note.save();
-
-  return note.toObject();
+  return {
+    ...note.toObject(),
+    settings: prefs.settings
+  };
 };

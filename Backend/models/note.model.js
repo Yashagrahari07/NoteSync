@@ -107,5 +107,9 @@ noteSchema.index({ userId: 1, updatedOn: -1 });
 noteSchema.index({ 'collaborators.userId': 1 });
 noteSchema.index({ tags: 1 });
 noteSchema.index({ isPinned: 1, updatedOn: -1 });
+noteSchema.index(
+  { title: 'text', content: 'text', description: 'text', tags: 'text' },
+  { weights: { title: 10, tags: 5, description: 3, content: 1 }, name: 'note_text_search' }
+);
 
 module.exports = mongoose.model("note", noteSchema);

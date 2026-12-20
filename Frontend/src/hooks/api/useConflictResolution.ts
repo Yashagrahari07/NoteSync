@@ -28,7 +28,7 @@ export interface PendingOperation {
 
 export const useVersionHistory = (noteId: string, limit: number = 10) => {
   return useQuery<NoteVersion[], Error>({
-    queryKey: ['versionHistory', noteId],
+    queryKey: ['versionHistory', noteId, limit],
     queryFn: async () => {
       const data = await apiClient.get<ApiResponse<NoteVersion[]>>(
         `/conflict-resolution/${noteId}/versions?limit=${limit}`

@@ -29,8 +29,25 @@ interface NotesQueryParams {
   filterType?: 'all' | 'owned' | 'shared';
 }
 
+interface PaginationInfo {
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+  hasMore: boolean;
+}
+
+interface NotesWithPagination {
+  notes: Note[];
+  pagination: PaginationInfo;
+}
+
+interface PaginatedApiResponse<T> extends ApiResponse<T> {
+  pagination?: PaginationInfo;
+}
+
 export const useNotes = (params?: NotesQueryParams) => {
-  return useQuery<Note[], Error>({
+  return useQuery<NotesWithPagination, Error>({
     queryKey: ['notes', params],
     queryFn: async () => {
       if (params?.search) {
@@ -49,8 +66,11 @@ export const useNotes = (params?: NotesQueryParams) => {
         if (params.sortBy) queryParams.append('sortBy', params.sortBy);
         if (params.sortOrder) queryParams.append('sortOrder', params.sortOrder.toString());
 
-        const data = await apiClient.get<ApiResponse<Note[]>>(`/notes/search?${queryParams.toString()}`);
-        return data.data || [];
+        const data = await apiClient.get<PaginatedApiResponse<Note[]>>(`/notes/search?${queryParams.toString()}`);
+        return {
+          notes: data.data || [],
+          pagination: data.pagination || { page: 1, limit: 20, total: 0, totalPages: 0, hasMore: false }
+        };
       } else {
         // Use regular endpoint with query params
         const queryParams = new URLSearchParams();
@@ -62,8 +82,11 @@ export const useNotes = (params?: NotesQueryParams) => {
         if (params?.sortOrder) queryParams.append('sortOrder', params.sortOrder.toString());
 
         const url = queryParams.toString() ? `/notes?${queryParams.toString()}` : '/notes';
-        const data = await apiClient.get<ApiResponse<Note[]>>(url);
-        return data.data || [];
+        const data = await apiClient.get<PaginatedApiResponse<Note[]>>(url);
+        return {
+          notes: data.data || [],
+          pagination: data.pagination || { page: 1, limit: 20, total: 0, totalPages: 0, hasMore: false }
+        };
       }
     },
   });
@@ -106,15 +129,13 @@ export const useUpdateNote = () => {
       return data.data;
     },
     onSuccess: (updatedNote, variables) => {
-      // Optimistically update the note cache without refetching
-      // This prevents socket reconnection issues
+      // Update single-note cache directly to avoid refetching & socket churn while editing
       queryClient.setQueryData(['notes', variables.noteId], updatedNote);
 
-      // Invalidate the list query to update the note in the list (but don't refetch current note)
+      // Mark list queries stale so /dashboard refreshes when navigated back to
       queryClient.invalidateQueries({
-        queryKey: ['notes'],
-        exact: false,
-        refetchType: 'none' // Don't refetch, just update cache
+        predicate: (query) =>
+          query.queryKey[0] === 'notes' && query.queryKey[1] !== variables.noteId,
       });
     },
   });

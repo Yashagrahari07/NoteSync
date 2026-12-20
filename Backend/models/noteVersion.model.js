@@ -76,6 +76,7 @@ const noteVersionSchema = new Schema({
 });
 
 // Index for efficient querying
+noteVersionSchema.index({ noteId: 1, version: 1 }, { unique: true });
 noteVersionSchema.index({ noteId: 1, version: -1 });
 noteVersionSchema.index({ noteId: 1, createdAt: -1 });
 noteVersionSchema.index({ createdBy: 1, createdAt: -1 });

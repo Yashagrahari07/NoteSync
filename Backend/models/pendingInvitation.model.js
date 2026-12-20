@@ -47,7 +47,10 @@ const pendingInvitationSchema = new Schema({
 
 // Indexes for efficient queries
 pendingInvitationSchema.index({ inviteeId: 1, status: 1 });
-pendingInvitationSchema.index({ noteId: 1, inviteeId: 1 });
+pendingInvitationSchema.index(
+    { noteId: 1, inviteeId: 1 },
+    { unique: true, partialFilterExpression: { status: 'pending' } }
+);
 pendingInvitationSchema.index({ createdAt: 1 }, { expireAfterSeconds: 30 * 24 * 60 * 60 }); // Auto-delete after 30 days
 
 module.exports = mongoose.model("pendingInvitation", pendingInvitationSchema);

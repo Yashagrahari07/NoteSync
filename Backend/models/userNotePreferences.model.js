@@ -42,6 +42,7 @@ userNotePreferencesSchema.index({ userId: 1, noteId: 1 }, { unique: true });
 
 // Index for efficient queries
 userNotePreferencesSchema.index({ userId: 1, isPinned: 1 });
+userNotePreferencesSchema.index({ noteId: 1 });
 
 userNotePreferencesSchema.pre("save", function (next) {
     this.updatedAt = Date.now();

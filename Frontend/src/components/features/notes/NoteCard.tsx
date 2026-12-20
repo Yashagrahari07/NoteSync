@@ -17,8 +17,9 @@ import {
 } from '@/components/ui/tooltip';
 import { Pin, Edit, Trash2, MoreVertical, User, Users, Clock } from 'lucide-react';
 import type { Note } from '@/types/note.types';
-import { formatDistanceToNow } from 'date-fns';
+import { formatDistanceToNow, format } from 'date-fns';
 import { cn } from '@/lib/utils';
+import { useAuthStore } from '@/stores/auth.store';
 
 interface NoteCardProps {
   note: Note;
@@ -29,13 +30,22 @@ interface NoteCardProps {
 }
 
 function NoteCardComponent({ note, onEdit, onDelete, onPin, viewMode = 'grid' }: NoteCardProps) {
-  const isOwned = note.userId === note.owner.userId;
+  const currentUserId = useAuthStore((state) => state.user?._id);
+  const isOwned = Boolean(currentUserId && note.owner?.userId === currentUserId);
 
   const formattedDate = useMemo(() => {
     try {
       return formatDistanceToNow(new Date(note.updatedOn), { addSuffix: true });
     } catch {
       return new Date(note.updatedOn).toLocaleDateString();
+    }
+  }, [note.updatedOn]);
+
+  const exactDate = useMemo(() => {
+    try {
+      return format(new Date(note.updatedOn), 'MMM d, yyyy \'at\' h:mm a');
+    } catch {
+      return new Date(note.updatedOn).toLocaleString();
     }
   }, [note.updatedOn]);
 
@@ -46,13 +56,62 @@ function NoteCardComponent({ note, onEdit, onDelete, onPin, viewMode = 'grid' }:
     return text.substring(0, maxLength) + '...';
   }, [note.content, viewMode]);
 
+  // Tags display helper
+  const renderTags = () => {
+    if (!note.tags || note.tags.length === 0) return null;
+
+    const firstTag = note.tags[0];
+    const remainingCount = note.tags.length - 1;
+
+    return (
+      <div className="flex items-center gap-1">
+        <Badge variant="secondary" className="text-xs">
+          {firstTag}
+        </Badge>
+        {remainingCount > 0 && (
+          <TooltipProvider>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Badge variant="outline" className="text-xs cursor-default">
+                  +{remainingCount}
+                </Badge>
+              </TooltipTrigger>
+              <TooltipContent>
+                <div className="flex flex-col gap-1">
+                  {note.tags.slice(1).map((tag, i) => (
+                    <span key={i}>{tag}</span>
+                  ))}
+                </div>
+              </TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+        )}
+      </div>
+    );
+  };
+
+  // Date with tooltip helper
+  const renderDate = () => (
+    <TooltipProvider>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <div className="flex items-center gap-1 cursor-default">
+            <Clock className="h-3 w-3" />
+            <span>{formattedDate}</span>
+          </div>
+        </TooltipTrigger>
+        <TooltipContent>{exactDate}</TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  );
+
   if (viewMode === 'list') {
     return (
       <motion.div
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
       >
-        <Card className="hover:shadow-md hover:border-primary/20 transition-all duration-200 border border-border cursor-pointer hover:scale-[1.01]" onClick={() => onEdit(note._id)}>
+        <Card className="group hover:shadow-md hover:border-primary/20 transition-all duration-200 border border-border cursor-pointer hover:scale-[1.01]" onClick={() => onEdit(note._id)}>
           <CardContent className="p-3">
             <div className="flex items-start justify-between gap-4">
               <div className="flex-1 min-w-0">
@@ -80,17 +139,8 @@ function NoteCardComponent({ note, onEdit, onDelete, onPin, viewMode = 'grid' }:
                   )}
                 </div>
                 <div className="flex items-center gap-4 text-sm text-muted-foreground mb-2">
-                  <div className="flex items-center gap-1">
-                    <Clock className="h-3 w-3" />
-                    <span>{formattedDate}</span>
-                  </div>
-                  {note.tags && note.tags.length > 0 && (
-                    <div className="flex items-center gap-1">
-                      <Badge variant="secondary" className="text-xs">
-                        {note.tags[0]}
-                      </Badge>
-                    </div>
-                  )}
+                  {renderDate()}
+                  {renderTags()}
                 </div>
                 <p className="text-sm text-muted-foreground line-clamp-2">
                   {truncatedContent}
@@ -128,12 +178,12 @@ function NoteCardComponent({ note, onEdit, onDelete, onPin, viewMode = 'grid' }:
 
   // Grid view
   return (
-      <motion.div
-        initial={{ opacity: 0, scale: 0.95 }}
-        animate={{ opacity: 1, scale: 1 }}
-        whileHover={{ scale: 1.02 }}
-        className="h-full"
-      >
+    <motion.div
+      initial={{ opacity: 0, scale: 0.95 }}
+      animate={{ opacity: 1, scale: 1 }}
+      whileHover={{ scale: 1.02 }}
+      className="h-full"
+    >
       <Card className="h-full flex flex-col hover:shadow-md hover:border-primary/20 transition-all duration-200 border border-border group cursor-pointer hover:scale-[1.02]" onClick={() => onEdit(note._id)}>
         <CardContent className="p-4 flex-1 flex flex-col">
           <div className="flex items-start justify-between mb-2">
@@ -190,15 +240,10 @@ function NoteCardComponent({ note, onEdit, onDelete, onPin, viewMode = 'grid' }:
           </p>
 
           <div className="flex items-center justify-between gap-2 mt-auto">
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <Clock className="h-3 w-3" />
-              <span>{formattedDate}</span>
+            <div className="text-xs text-muted-foreground">
+              {renderDate()}
             </div>
-            {note.tags && note.tags.length > 0 && (
-              <Badge variant="secondary" className="text-xs">
-                {note.tags[0]}
-              </Badge>
-            )}
+            {renderTags()}
           </div>
         </CardContent>
       </Card>

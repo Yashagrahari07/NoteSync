@@ -20,8 +20,12 @@ const getAllNotes = async (req, res) => {
       sortBy: sortBy || 'updatedOn',
       sortOrder: sortOrder === '1' ? 1 : -1,
     };
-    const notes = await NoteService.getAllNotes(req.user._id, options);
-    res.status(200).json({ success: true, data: notes });
+    const result = await NoteService.getAllNotes(req.user._id, options);
+    res.status(200).json({
+      success: true,
+      data: result.notes,
+      pagination: result.pagination
+    });
   } catch (err) {
     res.status(500).json({ success: false, error: { message: err.message } });
   }
@@ -41,7 +45,7 @@ const updateNote = async (req, res) => {
   try {
     const updated = await NoteService.updateNote(req.params.id, req.body, req.user._id);
     if (!updated) return res.status(404).json({ success: false, message: "Note not found or unauthorized" });
-    
+
     // Broadcast update to all collaborators via socket.io
     // This ensures real-time sync when autosave happens via REST API
     const io = req.app.get('io');
@@ -58,7 +62,7 @@ const updateNote = async (req, res) => {
         console.log(`Broadcasted REST API update for note ${noteIdStr} to ${room.size} users`);
       }
     }
-    
+
     res.status(200).json({ success: true, data: updated });
   } catch (err) {
     res.status(500).json({ success: false, error: { message: err.message } });
@@ -68,19 +72,19 @@ const updateNote = async (req, res) => {
 const deleteNote = async (req, res) => {
   try {
     const result = await NoteService.deleteNote(req.params.id, req.user._id);
-    
+
     if (result.error === 'NOT_FOUND') {
       return res.status(404).json({ message: result.message || "Note not found" });
     }
-    
+
     if (result.error === 'FORBIDDEN') {
       return res.status(403).json({ message: result.message || "You cannot delete this note. Only the owner can delete shared notes." });
     }
-    
+
     if (result.success) {
       return res.status(200).json({ message: "Note deleted successfully" });
     }
-    
+
     res.status(404).json({ message: "Note not found or unauthorized" });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -95,7 +99,7 @@ const addCollaborator = async (req, res) => {
     const updatedNote = await NoteService.addCollaborator(noteId, email, req.user._id);
     res.status(200).json({ success: true, data: updatedNote });
   } catch (err) {
-    res.status(500).json({ success: false, error: { message: err.message } });
+    res.status(err.status || 500).json({ success: false, error: { message: err.message } });
   }
 };
 
@@ -128,7 +132,7 @@ const togglePinNote = async (req, res) => {
 const searchNotes = async (req, res) => {
   try {
     const { q, tags, startDate, endDate, ownerId, collaboratorId, isPinned, page, limit, sortBy, sortOrder, filterType } = req.query;
-    
+
     const filters = {
       tags: tags ? tags.split(',') : [],
       dateRange: startDate && endDate ? { start: startDate, end: endDate } : undefined,
@@ -141,9 +145,13 @@ const searchNotes = async (req, res) => {
       sortBy: sortBy || 'updatedOn',
       sortOrder: sortOrder === '1' ? 1 : -1,
     };
-    
-    const notes = await NoteService.searchNotes(req.user._id, q, filters);
-    res.status(200).json({ success: true, data: notes });
+
+    const result = await NoteService.searchNotes(req.user._id, q, filters);
+    res.status(200).json({
+      success: true,
+      data: result.notes,
+      pagination: result.pagination
+    });
   } catch (err) {
     res.status(500).json({ success: false, error: { message: err.message } });
   }

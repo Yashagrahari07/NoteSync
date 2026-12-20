@@ -157,6 +157,28 @@ class ConflictResolutionService {
   }
 
   /**
+   * Persist a NoteVersion with atomic version numbering via retry on duplicate key (11000)
+   */
+  static async saveVersionWithRetry(noteId, buildDoc, maxRetries = 5) {
+    for (let attempt = 0; attempt < maxRetries; attempt++) {
+      const lastVersion = await NoteVersionModel.findOne({ noteId })
+        .sort({ version: -1 })
+        .select('version')
+        .lean();
+      const versionNumber = lastVersion ? lastVersion.version + 1 : 1;
+
+      try {
+        const doc = new NoteVersionModel({ ...buildDoc(), noteId, version: versionNumber });
+        return await doc.save();
+      } catch (err) {
+        if (err.code !== 11000 || attempt === maxRetries - 1) {
+          throw err;
+        }
+      }
+    }
+  }
+
+  /**
    * Create version snapshot for conflict resolution
    * @param {string} noteId - Note ID
    * @param {Array} conflicts - Array of conflicts
@@ -168,18 +190,10 @@ class ConflictResolutionService {
       throw new Error('Note not found');
     }
 
-    // Get current version number
-    const lastVersion = await NoteVersionModel.findOne({ noteId })
-      .sort({ version: -1 });
-    const versionNumber = lastVersion ? lastVersion.version + 1 : 1;
-
     // Get owner fullname - use populated userId or fallback to owner.fullname
     const ownerFullname = note.userId?.fullname || note.owner?.fullname || 'Unknown User';
 
-    // Create version snapshot
-    const version = new NoteVersionModel({
-      noteId,
-      version: versionNumber,
+    await this.saveVersionWithRetry(noteId, () => ({
       content: note.content,
       title: note.title,
       createdBy: note.userId?._id || note.userId,
@@ -201,9 +215,7 @@ class ConflictResolutionService {
         resolvedBy: resolutions[0]?.winningOperation.userId,
         resolvedAt: new Date()
       }
-    });
-
-    await version.save();
+    }));
   }
 
   /**
@@ -257,14 +269,8 @@ class ConflictResolutionService {
       updatedOn: new Date()
     }, { new: true });
 
-    // Create new version for the restore
-    const lastVersion = await NoteVersionModel.findOne({ noteId })
-      .sort({ version: -1 });
-    const newVersionNumber = lastVersion ? lastVersion.version + 1 : 1;
-
-    const restoreVersion = new NoteVersionModel({
-      noteId,
-      version: newVersionNumber,
+    // Create new version for the restore with duplicate-key retry
+    await this.saveVersionWithRetry(noteId, () => ({
       content: versionDoc.content,
       title: versionDoc.title,
       createdBy: userId,
@@ -276,9 +282,7 @@ class ConflictResolutionService {
         userFullname: userFullname,
         timestamp: new Date()
       }]
-    });
-
-    await restoreVersion.save();
+    }));
 
     return updatedNote;
   }

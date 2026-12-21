@@ -11,6 +11,11 @@ const emitAccessError = (socket, error, fallbackMessage) => {
 };
 
 module.exports.handleApplyOperation = async (socket, noteId, operation, io) => {
+  if (process.env.ENABLE_LEGACY_OT === 'false') {
+    socket.emit('error', { code: 'LEGACY_OT_DISABLED', message: 'Operation-based editing is disabled' });
+    return;
+  }
+
   const rateLimit = socketRateLimit(socket, 'applyOperation');
   if (!rateLimit.allowed) {
     socket.emit('rateLimitExceeded', {

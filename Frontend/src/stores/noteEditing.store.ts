@@ -47,6 +47,7 @@ interface NoteEditingState {
   activeUsers: ActiveUser[];
   typingUsers: TypingUser[];
   cursorPositions: Map<string, CursorPosition>;
+  lastRemoteSync: { title: string; content: string; description: string; tags: string[]; at: number } | null;
 
   // Socket connection
   socket: Socket | null;
@@ -115,7 +116,6 @@ class EventDeduplicator {
 }
 
 export const useNoteEditingStore = create<NoteEditingState>((set, get) => {
-  let cursorUpdateTimer: NodeJS.Timeout | null = null;
   let typingTimeout: NodeJS.Timeout | null = null;
   let currentNoteId: string | null = null;
   let listenersSetup = false;
@@ -162,6 +162,7 @@ export const useNoteEditingStore = create<NoteEditingState>((set, get) => {
     activeUsers: [],
     typingUsers: [],
     cursorPositions: new Map(),
+    lastRemoteSync: null,
     socket: null,
     isConnected: false,
 
@@ -361,6 +362,7 @@ export const useNoteEditingStore = create<NoteEditingState>((set, get) => {
           activeUsers: [],
           typingUsers: [],
           cursorPositions: new Map(),
+          lastRemoteSync: null,
         });
       }, 150);
     },
@@ -373,27 +375,20 @@ export const useNoteEditingStore = create<NoteEditingState>((set, get) => {
       }
     },
 
-    // Emit cursor move (throttled)
+    // Emit cursor move (throttling handled once in RichTextEditor)
     emitCursorMove: (position: number) => {
-      const { socket, noteId, note } = get();
+      const { socket, noteId } = get();
       if (!socket || !noteId) return;
 
-      // Throttle cursor updates (max 10 per second)
-      if (cursorUpdateTimer) {
-        clearTimeout(cursorUpdateTimer);
-      }
+      const currentUser = useAuthStore.getState().user;
+      if (!currentUser?._id) return;
 
-      cursorUpdateTimer = setTimeout(() => {
-        const userId = note?.userId || useAuthStore.getState().user?._id || '';
-        const userFullname = useAuthStore.getState().user?.fullname || 'Unknown';
-
-        socket.emit('cursorMove', noteId, {
-          userId,
-          userFullname,
-          position,
-          timestamp: Date.now(),
-        });
-      }, 100);
+      socket.emit('cursorMove', noteId, {
+        userId: currentUser._id,
+        userFullname: currentUser.fullname || 'Unknown',
+        position,
+        timestamp: Date.now(),
+      });
     },
 
     emitTypingStart: () => {
@@ -437,8 +432,9 @@ export const useNoteEditingStore = create<NoteEditingState>((set, get) => {
       console.log('[handleUserJoined] Setting activeUsers to:', serverActiveUsers);
       set({ activeUsers: serverActiveUsers });
 
-      // Show toast only for other users (not self), with ID to prevent duplicates
-      if (joiningUserId !== currentUserId) {
+      // Show join toast only for other users and when joinLeave notifications are enabled
+      const joinLeaveEnabled = get().note?.settings?.notifications?.joinLeave !== false;
+      if (joiningUserId !== currentUserId && joinLeaveEnabled) {
         toast.success(`${data.user.fullname} joined the note`, {
           id: `user-joined-${joiningUserId}`, // Sonner deduplicates by ID
           duration: 2000
@@ -467,8 +463,9 @@ export const useNoteEditingStore = create<NoteEditingState>((set, get) => {
         set({ cursorPositions: newCursors });
       }
 
-      // Show toast only for other users (not self), with ID to prevent duplicates
-      if (leavingUserId !== currentUserId) {
+      // Show leave toast only for other users and when joinLeave notifications are enabled
+      const joinLeaveEnabled = get().note?.settings?.notifications?.joinLeave !== false;
+      if (leavingUserId !== currentUserId && joinLeaveEnabled) {
         toast.info(`${data.user.fullname} left the note`, {
           id: `user-left-${leavingUserId}`,
           duration: 2000
@@ -509,27 +506,31 @@ export const useNoteEditingStore = create<NoteEditingState>((set, get) => {
     },
 
     handleNoteUpdated: (data) => {
-      const { content: currentContent, previousContent: currentPreviousContent } = get();
+      const state = get();
+      const currentUserId = useAuthStore.getState().user?._id?.toString();
+      const isRemote = !data.savedBy || data.savedBy.toString() !== currentUserId;
 
-      if (data.title !== undefined && data.title !== null) {
-        set({ title: data.title });
-      }
+      const nextTitle = data.title !== undefined && data.title !== null ? data.title : state.title;
+      const nextContent = data.content !== undefined && data.content !== null ? data.content : state.content;
+      const nextDescription = data.description !== undefined && data.description !== null ? data.description : state.description;
+      const nextTags = data.tags !== undefined && data.tags !== null ? data.tags : state.tags;
 
-      // Sync content from server (single source of truth for real-time collaboration)
-      if (data.content !== undefined && data.content !== null) {
-        if (data.content !== currentContent) {
-          set({ content: data.content, previousContent: data.content });
-        } else if (currentPreviousContent !== data.content) {
-          set({ previousContent: data.content });
-        }
-      }
-
-      if (data.description !== undefined && data.description !== null) {
-        set({ description: data.description });
-      }
-      if (data.tags !== undefined && data.tags !== null) {
-        set({ tags: data.tags });
-      }
+      set({
+        title: nextTitle,
+        content: nextContent,
+        previousContent: nextContent,
+        description: nextDescription,
+        tags: nextTags,
+        ...(isRemote && {
+          lastRemoteSync: {
+            title: nextTitle,
+            content: nextContent,
+            description: nextDescription,
+            tags: nextTags,
+            at: Date.now(),
+          },
+        }),
+      });
     },
 
     handleCursorMoved: (data) => {

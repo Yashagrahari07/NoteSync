@@ -1,4 +1,4 @@
-import { memo, useMemo, useState, useCallback } from 'react';
+import { memo, useMemo, useState, useCallback, useEffect, useRef } from 'react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -31,32 +31,44 @@ function NoteMetadataComponent({
 }: NoteMetadataProps) {
   const [localDescription, setLocalDescription] = useState(description);
   const [isSavingDescription, setIsSavingDescription] = useState(false);
+  const lastSavedDescriptionRef = useRef(description);
 
-  // Update local state when prop changes
-  useMemo(() => {
+  // Sync local description from prop changes
+  useEffect(() => {
     setLocalDescription(description || '');
   }, [description]);
+
+  // Reset saved baseline when switching notes
+  useEffect(() => {
+    lastSavedDescriptionRef.current = description || '';
+  }, [note._id]);
 
   const handleDescriptionChange = useCallback((value: string) => {
     setLocalDescription(value);
     onDescriptionChange?.(value);
   }, [onDescriptionChange]);
 
-  const debouncedSave = useDebouncedCallback((value: string) => {
-    if (onDescriptionSave && value !== description) {
+  const saveIfChanged = useCallback((value: string) => {
+    if (onDescriptionSave && value !== lastSavedDescriptionRef.current) {
+      lastSavedDescriptionRef.current = value;
       setIsSavingDescription(true);
       onDescriptionSave(value);
       setTimeout(() => setIsSavingDescription(false), 500);
     }
-  }, 1000);
+  }, [onDescriptionSave]);
+
+  const debouncedSave = useDebouncedCallback(saveIfChanged, 1000);
+
+  useEffect(() => {
+    return () => {
+      debouncedSave.cancel();
+    };
+  }, [note._id, debouncedSave]);
 
   const handleDescriptionBlur = useCallback(() => {
-    if (localDescription !== description && onDescriptionSave) {
-      setIsSavingDescription(true);
-      onDescriptionSave(localDescription);
-      setTimeout(() => setIsSavingDescription(false), 500);
-    }
-  }, [localDescription, description, onDescriptionSave]);
+    debouncedSave.cancel();
+    saveIfChanged(localDescription);
+  }, [localDescription, debouncedSave, saveIfChanged]);
   // Calculate statistics
   const stats = useMemo(() => {
     const textContent = content.replace(/<[^>]*>/g, '').trim();

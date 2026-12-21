@@ -3,6 +3,7 @@ const rateLimitMap = new Map();
 // User-friendly rate limits
 const RATE_LIMITS = {
   'editNote': { maxRequests: 30, windowMs: 10000 },
+  'cursorMove': { maxRequests: 60, windowMs: 10000 },
   'typingStart': { maxRequests: 10, windowMs: 5000 },
   'typingStop': { maxRequests: 10, windowMs: 5000 },
   'joinNote': { maxRequests: 20, windowMs: 60000 },

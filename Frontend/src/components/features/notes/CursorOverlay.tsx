@@ -1,4 +1,4 @@
-import { memo, useMemo, type ReactElement } from 'react';
+import { memo, useMemo, useEffect, useRef, useState, type ReactElement } from 'react';
 import { Editor } from '@tiptap/react';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
@@ -8,6 +8,7 @@ interface CursorOverlayProps {
   editor: Editor | null;
   cursorPositions: Map<string, CursorPosition>;
   currentUserId?: string;
+  showCursors?: boolean;
 }
 
 // Color palette for different users
@@ -22,9 +23,28 @@ const USER_COLORS = [
   '#85C1E2', // Sky Blue
 ];
 
-function CursorOverlayComponent({ editor, cursorPositions, currentUserId }: CursorOverlayProps) {
+function CursorOverlayComponent({ editor, cursorPositions, currentUserId, showCursors = true }: CursorOverlayProps) {
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const [layoutVersion, setLayoutVersion] = useState(0);
+
+  // Recompute cursor coordinates on editor transactions, scroll, and resize
+  useEffect(() => {
+    if (!editor || !showCursors) return;
+
+    const bump = () => setLayoutVersion((v) => v + 1);
+    editor.on('transaction', bump);
+    window.addEventListener('resize', bump);
+    window.addEventListener('scroll', bump, true);
+
+    return () => {
+      editor.off('transaction', bump);
+      window.removeEventListener('resize', bump);
+      window.removeEventListener('scroll', bump, true);
+    };
+  }, [editor, showCursors]);
+
   const cursorElements = useMemo(() => {
-    if (!editor || cursorPositions.size === 0) return null;
+    if (!editor || !showCursors || cursorPositions.size === 0) return null;
     
     // TipTap's editor.view getter throws if view isn't ready
     let editorView;
@@ -37,6 +57,10 @@ function CursorOverlayComponent({ editor, cursorPositions, currentUserId }: Curs
       return null;
     }
 
+    const overlayParent = overlayRef.current?.parentElement || editorView.dom;
+    if (!overlayParent) return null;
+    const containerRect = overlayParent.getBoundingClientRect();
+
     const elements: ReactElement[] = [];
     let colorIndex = 0;
 
@@ -44,42 +68,12 @@ function CursorOverlayComponent({ editor, cursorPositions, currentUserId }: Curs
       if (userId === currentUserId?.toString()) return;
 
       try {
-        const position = cursor.position;
-        
-        let docSize;
-        try {
-          docSize = editor.state?.doc?.content?.size || 0;
-        } catch {
-          return;
-        }
-        
-        const safePosition = Math.min(Math.max(0, position), docSize);
-        
-        let coords;
-        try {
-          if (!editorView || typeof editorView.coordsAtPos !== 'function') {
-            return;
-          }
-          coords = editorView.coordsAtPos(safePosition);
-        } catch {
-          return;
-        }
-        
+        const docSize = editor.state?.doc?.content?.size || 0;
+        const safePosition = Math.min(Math.max(0, cursor.position), docSize);
+        const coords = editorView.coordsAtPos(safePosition);
         if (!coords) return;
 
-        let editorElement;
-        try {
-          editorElement = editorView.dom;
-        } catch {
-          return;
-        }
-        
-        const editorContainer = editorElement?.closest('.ProseMirror') || editorElement;
-        if (!editorContainer) return;
-        
-        const containerRect = editorContainer.getBoundingClientRect();
         const relativeLeft = coords.left - containerRect.left;
-        // Adjust top position to align with text baseline (move cursor down slightly)
         const relativeTop = coords.top - containerRect.top + 2;
 
         const color = USER_COLORS[colorIndex % USER_COLORS.length];
@@ -125,12 +119,12 @@ function CursorOverlayComponent({ editor, cursorPositions, currentUserId }: Curs
     });
 
     return elements.length > 0 ? <>{elements}</> : null;
-  }, [editor, cursorPositions, currentUserId]);
+  }, [editor, showCursors, cursorPositions, currentUserId, layoutVersion]);
 
-  if (!cursorElements) return null;
+  if (!showCursors || cursorPositions.size === 0) return null;
 
   return (
-    <div className="absolute inset-0 pointer-events-none overflow-hidden z-10">
+    <div ref={overlayRef} className="absolute inset-0 pointer-events-none overflow-hidden z-10">
       {cursorElements}
     </div>
   );

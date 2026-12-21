@@ -72,6 +72,7 @@ export default function EditNote() {
     activeUsers,
     typingUsers,
     socket,
+    lastRemoteSync,
     setNote,
     updateTitle,
     updateDescription,
@@ -103,11 +104,15 @@ export default function EditNote() {
     if (!socket) return;
 
     const handleCollaboratorAdded = (data: { note: any; collaborator: { userId: string; fullname: string; email: string }; timestamp: number }) => {
-      toast.success(`${data.collaborator.fullname} was added as a collaborator`, { duration: 3000 });
+      if (useNoteEditingStore.getState().note?.settings?.notifications?.collaboratorChanges !== false) {
+        toast.success(`${data.collaborator.fullname} was added as a collaborator`, { duration: 3000 });
+      }
     };
 
     const handleCollaboratorRemoved = (data: { note: any; collaborator: { userId: string; fullname: string; email: string }; timestamp: number }) => {
-      toast.info(`${data.collaborator.fullname} was removed as a collaborator`, { duration: 3000 });
+      if (useNoteEditingStore.getState().note?.settings?.notifications?.collaboratorChanges !== false) {
+        toast.info(`${data.collaborator.fullname} was removed as a collaborator`, { duration: 3000 });
+      }
     };
 
     const handleConflictResolved = (_data: { conflicts: any[]; resolution: any; timestamp: number }) => {
@@ -168,6 +173,27 @@ export default function EditNote() {
 
   // Debounced autosave (2 seconds after user stops typing)
   const debouncedAutosave = useDebouncedCallback(performSave, 2000);
+
+  // Reset autosave baseline and cancel pending save on note switch / unmount
+  useEffect(() => {
+    previousSaveDataRef.current = null;
+    return () => {
+      debouncedAutosave.cancel();
+    };
+  }, [noteId, debouncedAutosave]);
+
+  // Keep autosave baseline in sync with remote updates so watchers don't echo PUT saves
+  useEffect(() => {
+    if (lastRemoteSync) {
+      previousSaveDataRef.current = {
+        title: lastRemoteSync.title,
+        content: lastRemoteSync.content,
+        description: lastRemoteSync.description,
+        tags: lastRemoteSync.tags,
+      };
+      debouncedAutosave.cancel();
+    }
+  }, [lastRemoteSync, debouncedAutosave]);
 
   // Initialize previous data when note loads
   // NOTE: Do NOT initialize lastSaved from note.updatedOn
@@ -553,10 +579,12 @@ export default function EditNote() {
           {/* Sidebar - Note Metadata */}
           <div className="lg:col-span-1">
             <div className="sticky top-24 space-y-6">
-              {/* Active Users - Always visible */}
-              <div className="p-4 rounded-lg border border-border/50 bg-card">
-                <ActiveUsers users={activeUsers} currentUserId={user?._id} />
-              </div>
+              {/* Active Users (respects per-note showPresence setting) */}
+              {note.settings?.realTime?.showPresence !== false && (
+                <div className="p-4 rounded-lg border border-border/50 bg-card">
+                  <ActiveUsers users={activeUsers} currentUserId={user?._id} />
+                </div>
+              )}
 
               <NoteMetadata
                 note={note}

@@ -35,8 +35,6 @@ function TypingIndicatorComponent({ typingUsers }: TypingIndicatorProps) {
     return () => clearInterval(timer);
   }, [typingUsers]);
 
-  if (visibleUsers.length === 0) return null;
-
   const getTypingText = () => {
     if (visibleUsers.length === 1) {
       return `${visibleUsers[0].userFullname} is typing...`;
@@ -49,15 +47,18 @@ function TypingIndicatorComponent({ typingUsers }: TypingIndicatorProps) {
 
   return (
     <AnimatePresence>
-      <motion.div
-        initial={{ opacity: 0, y: -10 }}
-        animate={{ opacity: 1, y: 0 }}
-        exit={{ opacity: 0, y: -10 }}
-        className="flex items-center gap-2 text-sm text-muted-foreground px-4 py-2"
-      >
-        <Loader2 className="h-4 w-4 animate-spin text-primary" />
-        <span>{getTypingText()}</span>
-      </motion.div>
+      {visibleUsers.length > 0 && (
+        <motion.div
+          key="typing-indicator"
+          initial={{ opacity: 0, y: -10 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -10 }}
+          className="flex items-center gap-2 text-sm text-muted-foreground px-4 py-2"
+        >
+          <Loader2 className="h-4 w-4 animate-spin text-primary" />
+          <span>{getTypingText()}</span>
+        </motion.div>
+      )}
     </AnimatePresence>
   );
 }

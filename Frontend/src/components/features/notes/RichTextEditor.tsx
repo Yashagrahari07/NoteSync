@@ -16,7 +16,7 @@ interface RichTextEditorProps {
   noteId: string;
 }
 
-function RichTextEditorComponent({ content, onChange }: RichTextEditorProps) {
+function RichTextEditorComponent({ content, onChange, noteId }: RichTextEditorProps) {
   const previousContentRef = useRef<string>(content);
   const isApplyingRemoteUpdateRef = useRef<boolean>(false);
   const cursorUpdateTimerRef = useRef<NodeJS.Timeout | null>(null);
@@ -28,6 +28,9 @@ function RichTextEditorComponent({ content, onChange }: RichTextEditorProps) {
     cursorPositions,
   } = useNoteEditingStore();
   const storeContent = useNoteEditingStore((state) => state.content);
+  const showCursors = useNoteEditingStore(
+    (state) => state.note?.settings?.realTime?.showCursors !== false
+  );
   const { user } = useAuthStore();
 
   const handleUpdate = useCallback((html: string) => {
@@ -85,16 +88,27 @@ function RichTextEditorComponent({ content, onChange }: RichTextEditorProps) {
         }
         cursorUpdateTimerRef.current = setTimeout(() => {
           emitCursorMove(position);
-        }, 100);
+        }, 50);
       }
     },
   });
 
   const debouncedUpdate = useDebouncedCallback(handleUpdate, 500);
 
+  // Cancel pending debounced writes/cursors on unmount or note change to avoid cross-note overwrites
+  useEffect(() => {
+    return () => {
+      debouncedUpdate.cancel();
+      if (cursorUpdateTimerRef.current) {
+        clearTimeout(cursorUpdateTimerRef.current);
+        cursorUpdateTimerRef.current = null;
+      }
+    };
+  }, [noteId, debouncedUpdate]);
+
   // Sync editor content when receiving remote updates from other users
   useEffect(() => {
-    if (!editor || !storeContent) return;
+    if (!editor || storeContent === undefined) return;
     
     const currentContent = editor.getHTML();
     if (storeContent !== currentContent && !isApplyingRemoteUpdateRef.current) {
@@ -172,6 +186,7 @@ function RichTextEditorComponent({ content, onChange }: RichTextEditorProps) {
             editor={editor} 
             cursorPositions={cursorPositions}
             currentUserId={user?._id}
+            showCursors={showCursors}
           />
         )}
       </div>

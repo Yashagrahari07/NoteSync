@@ -34,6 +34,29 @@ interface EditorToolbarProps {
   editor: Editor | null;
 }
 
+const LINK_PROTOCOLS = ['http:', 'https:', 'mailto:'];
+const IMAGE_PROTOCOLS = ['http:', 'https:'];
+
+function normalizeSafeUrl(raw: string, allowedProtocols: string[], allowHash = false): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('/')) return trimmed;
+  if (allowHash && trimmed.startsWith('#')) return trimmed;
+
+  const hasScheme = /^[a-z][a-z0-9+.-]*:/i.test(trimmed);
+  const candidate = hasScheme ? trimmed : `https://${trimmed}`;
+
+  try {
+    const parsed = new URL(candidate);
+    if (!allowedProtocols.includes(parsed.protocol)) {
+      return null;
+    }
+    return hasScheme ? trimmed : candidate;
+  } catch {
+    return null;
+  }
+}
+
 function EditorToolbarComponent({ editor }: EditorToolbarProps) {
   const [linkDialogOpen, setLinkDialogOpen] = useState(false);
   const [imageDialogOpen, setImageDialogOpen] = useState(false);
@@ -41,31 +64,17 @@ function EditorToolbarComponent({ editor }: EditorToolbarProps) {
   const [linkText, setLinkText] = useState('');
   const [imageUrl, setImageUrl] = useState('');
 
-  if (!editor) return null;
-
-  // Validate URL
-  const isValidUrl = (url: string): boolean => {
-    try {
-      new URL(url);
-      return true;
-    } catch {
-      // Also accept relative URLs and protocol-less URLs
-      return /^([a-z0-9]+(-[a-z0-9]+)*\.)+[a-z]{2,}/i.test(url) || url.startsWith('/');
-    }
-  };
-
-  // Handle link insertion/editing
+  // Handle link insertion/editing (all hooks MUST run before any early return)
   const handleLinkClick = useCallback(() => {
+    if (!editor) return;
     const { from, to } = editor.state.selection;
     const selectedText = editor.state.doc.textBetween(from, to);
     const linkAttributes = editor.getAttributes('link');
 
     if (linkAttributes.href) {
-      // Editing existing link
       setLinkUrl(linkAttributes.href);
       setLinkText(selectedText || '');
     } else {
-      // Creating new link
       setLinkUrl('');
       setLinkText(selectedText || '');
     }
@@ -73,45 +82,46 @@ function EditorToolbarComponent({ editor }: EditorToolbarProps) {
   }, [editor]);
 
   const handleLinkSubmit = useCallback(() => {
+    if (!editor) return;
     if (!linkUrl.trim()) {
       toast.error('Please enter a URL');
       return;
     }
 
-    // Add protocol if missing
-    let finalUrl = linkUrl.trim();
-    if (!finalUrl.match(/^https?:\/\//i) && !finalUrl.startsWith('/') && !finalUrl.startsWith('#')) {
-      finalUrl = `https://${finalUrl}`;
-    }
-
-    if (!isValidUrl(finalUrl)) {
-      toast.error('Please enter a valid URL');
+    const finalUrl = normalizeSafeUrl(linkUrl, LINK_PROTOCOLS, true);
+    if (!finalUrl) {
+      toast.error('Please enter a valid http, https, or mailto URL');
       return;
     }
 
     const { from, to } = editor.state.selection;
     const hasSelection = from !== to;
+    const label = linkText.trim();
 
-    if (hasSelection && linkText.trim()) {
-      // Replace selected text with link
-      editor
-        .chain()
-        .focus()
-        .insertContentAt(
-          { from, to },
-          `<a href="${finalUrl}">${linkText.trim()}</a>`
-        )
-        .run();
-    } else if (linkText.trim()) {
-      // Insert link with custom text
-      editor
-        .chain()
-        .focus()
-        .insertContent(`<a href="${finalUrl}">${linkText.trim()}</a>`)
-        .run();
-    } else {
-      // Insert link with URL as text
+    if (label) {
+      // Structured ProseMirror node avoids raw HTML interpolation / XSS
+      const linkNode = {
+        type: 'text',
+        text: label,
+        marks: [{ type: 'link', attrs: { href: finalUrl } }],
+      };
+      if (hasSelection) {
+        editor.chain().focus().insertContentAt({ from, to }, linkNode).run();
+      } else {
+        editor.chain().focus().insertContent(linkNode).run();
+      }
+    } else if (hasSelection) {
       editor.chain().focus().setLink({ href: finalUrl }).run();
+    } else {
+      editor
+        .chain()
+        .focus()
+        .insertContent({
+          type: 'text',
+          text: finalUrl,
+          marks: [{ type: 'link', attrs: { href: finalUrl } }],
+        })
+        .run();
     }
 
     setLinkDialogOpen(false);
@@ -121,6 +131,7 @@ function EditorToolbarComponent({ editor }: EditorToolbarProps) {
   }, [editor, linkUrl, linkText]);
 
   const handleRemoveLink = useCallback(() => {
+    if (!editor) return;
     editor.chain().focus().unsetLink().run();
     setLinkDialogOpen(false);
     setLinkUrl('');
@@ -135,18 +146,15 @@ function EditorToolbarComponent({ editor }: EditorToolbarProps) {
   }, []);
 
   const handleImageSubmit = useCallback(() => {
+    if (!editor) return;
     if (!imageUrl.trim()) {
       toast.error('Please enter an image URL');
       return;
     }
 
-    let finalUrl = imageUrl.trim();
-    if (!finalUrl.match(/^https?:\/\//i) && !finalUrl.startsWith('/') && !finalUrl.startsWith('data:')) {
-      finalUrl = `https://${finalUrl}`;
-    }
-
-    if (!isValidUrl(finalUrl)) {
-      toast.error('Please enter a valid image URL');
+    const finalUrl = normalizeSafeUrl(imageUrl, IMAGE_PROTOCOLS);
+    if (!finalUrl) {
+      toast.error('Please enter a valid http or https image URL');
       return;
     }
 
@@ -155,6 +163,10 @@ function EditorToolbarComponent({ editor }: EditorToolbarProps) {
     setImageUrl('');
     toast.success('Image added successfully');
   }, [editor, imageUrl]);
+
+  if (!editor) return null;
+
+  const safeImagePreviewUrl = imageUrl ? normalizeSafeUrl(imageUrl, IMAGE_PROTOCOLS) : null;
 
   return (
     <>
@@ -355,14 +367,12 @@ function EditorToolbarComponent({ editor }: EditorToolbarProps) {
                 autoFocus
               />
             </div>
-            {imageUrl && isValidUrl(imageUrl) && (
+            {safeImagePreviewUrl && (
               <div className="space-y-2">
                 <Label>Preview</Label>
                 <div className="border rounded-lg p-2 bg-muted/50">
                   <img
-                    src={imageUrl.startsWith('http') || imageUrl.startsWith('/') || imageUrl.startsWith('data:') 
-                      ? imageUrl 
-                      : `https://${imageUrl}`}
+                    src={safeImagePreviewUrl}
                     alt="Preview"
                     className="max-w-full h-auto rounded-lg"
                     onError={(e) => {

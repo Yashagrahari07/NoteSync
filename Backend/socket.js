@@ -5,7 +5,7 @@ const collaborationHandlers = require('./socket/handlers/collaboration.handler')
 const conflictHandlers = require('./socket/handlers/conflict.handler');
 const cursorHandlers = require('./socket/handlers/cursor.handler');
 
-const activeUsers = {};
+const activeUsers = new Map();
 
 module.exports.setupSocket = (server) => {
   const io = new Server(server, {
@@ -46,14 +46,6 @@ module.exports.setupSocket = (server) => {
     
     socket.on('typingStop', (noteId) => {
       setImmediate(() => collaborationHandlers.handleTypingStop(socket, noteId, io));
-    });
-
-    socket.on('collaboratorAdded', (noteId, collaboratorData) => {
-      setImmediate(() => collaborationHandlers.handleCollaboratorAdded(socket, noteId, collaboratorData, io));
-    });
-
-    socket.on('collaboratorRemoved', (noteId, collaboratorData) => {
-      setImmediate(() => collaborationHandlers.handleCollaboratorRemoved(socket, noteId, collaboratorData, io));
     });
 
     socket.on('disconnect', () => {

@@ -1,37 +1,13 @@
-import { useEffect, useState } from 'react';
-import { getSocketClient } from '@/lib/socketClient';
+import { useNoteEditingStore } from '@/stores/noteEditing.store';
 import { Badge } from '@/components/ui/badge';
-import { Wifi, WifiOff } from 'lucide-react';
+import { WifiOff } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 
 export function ConnectionStatus() {
-  const [isConnected, setIsConnected] = useState(true);
+  const socket = useNoteEditingStore((state) => state.socket);
+  const isConnected = useNoteEditingStore((state) => state.isConnected);
 
-  useEffect(() => {
-    const socket = getSocketClient();
-    if (!socket) return;
-
-    const updateStatus = () => setIsConnected(socket.connected);
-    
-    socket.on('connect', updateStatus);
-    socket.on('disconnect', updateStatus);
-    socket.on('reconnect', updateStatus);
-    socket.on('reconnect_attempt', () => setIsConnected(false));
-    socket.on('reconnect_failed', () => setIsConnected(false));
-
-    // Initial status
-    updateStatus();
-
-    return () => {
-      socket.off('connect', updateStatus);
-      socket.off('disconnect', updateStatus);
-      socket.off('reconnect', updateStatus);
-      socket.off('reconnect_attempt', updateStatus);
-      socket.off('reconnect_failed', updateStatus);
-    };
-  }, []);
-
-  if (isConnected) return null;
+  if (!socket || isConnected) return null;
 
   return (
     <AnimatePresence>

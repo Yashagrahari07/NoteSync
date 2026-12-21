@@ -1,6 +1,7 @@
 const PendingInvitation = require('../models/pendingInvitation.model');
 const Note = require('../models/note.model');
 const NotificationModel = require('../models/notification.model');
+const { toBroadcastNote } = require('../utils/noteAccess');
 
 class InvitationController {
     // Accept a collaboration invitation
@@ -65,6 +66,29 @@ class InvitationController {
                 noteTitle: invitation.noteTitle,
                 noteOwner: invitation.inviterName
             });
+
+            // Authoritative server-side broadcast to the note room
+            const io = req.app.get('io');
+            if (io && updatedNote) {
+                const noteIdStr = invitation.noteId.toString();
+                const collaborator = {
+                    userId: req.user._id.toString(),
+                    email: req.user.email,
+                    fullname: req.user.fullname
+                };
+                io.to(noteIdStr).emit('collaboratorAdded', {
+                    note: toBroadcastNote(updatedNote),
+                    collaborator,
+                    timestamp: Date.now()
+                });
+                io.to(noteIdStr).emit('notification', {
+                    type: 'collaboratorAdded',
+                    message: `${collaborator.fullname} was added as a collaborator`,
+                    userId: collaborator.userId,
+                    userFullname: collaborator.fullname,
+                    timestamp: Date.now()
+                });
+            }
 
             res.status(200).json({
                 success: true,

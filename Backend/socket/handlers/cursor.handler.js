@@ -1,4 +1,5 @@
 const NoteModel = require('../../models/note.model');
+const { assertNoteAccess } = require('../../utils/noteAccess');
 const { socketRateLimit } = require('../middleware/rateLimit.middleware');
 
 /**
@@ -15,22 +16,19 @@ module.exports.handleCursorMove = async (socket, noteId, cursorData, io) => {
   }
 
   try {
+    await assertNoteAccess(noteId, socket.userId);
     const noteIdStr = noteId.toString();
-    
-    // Ensure socket is in the room
-    const rooms = Array.from(socket.rooms);
-    if (!rooms.includes(noteIdStr)) {
+    if (!socket.rooms.has(noteIdStr)) {
       socket.join(noteIdStr);
     }
 
-    // Use findByIdAndUpdate with $set to avoid version conflicts
-    // This updates only the cursorPositions array without triggering optimistic concurrency
+    const userFullname = socket.user?.fullname || cursorData?.userFullname || 'Unknown';
     const cursorPosition = {
       userId: socket.userId,
-      userFullname: cursorData.userFullname || 'Unknown',
+      userFullname,
       position: {
         line: 0, // TipTap uses character position, not line/column
-        ch: cursorData.position || 0,
+        ch: cursorData?.position || 0,
       },
       timestamp: new Date(),
     };
@@ -75,11 +73,15 @@ module.exports.handleCursorMove = async (socket, noteId, cursorData, io) => {
     // Broadcast to other users in the room
     socket.to(noteIdStr).emit('cursorMoved', {
       userId: socket.userId.toString(),
-      userFullname: cursorData.userFullname || 'Unknown',
-      position: cursorData.position || 0,
+      userFullname,
+      position: cursorData?.position || 0,
       timestamp: Date.now(),
     });
   } catch (error) {
+    if (error.status) {
+      socket.emit('error', { code: error.code, message: error.message });
+      return;
+    }
     // Silently ignore version errors for cursor updates (they're not critical)
     if (!error.message.includes('VersionError')) {
       console.error('Error handling cursor move:', error);

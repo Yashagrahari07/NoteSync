@@ -73,7 +73,7 @@ interface NoteEditingState {
   handleUserLeft: (data: { user: { userId: string; fullname: string }; activeUsers: ActiveUser[] }) => void;
   handleUserTyping: (data: { userId: string; userFullname: string; timestamp: number }) => void;
   handleUserStoppedTyping: (data: { userId: string; timestamp: number }) => void;
-  handleOperationApplied: (data: { operation: Operation; updatedContent: string; timestamp: number }) => void;
+  handleOperationApplied: (data: { operation: Operation; conflicts?: unknown[]; updatedContent: string; timestamp: number }) => void;
   handleNoteUpdated: (data: { title?: string; content?: string; description?: string; tags?: string[]; savedBy?: string; savedAt?: string | Date | number }) => void;
   handleCursorMoved: (data: { userId: string; userFullname: string; position: number; timestamp: number }) => void;
   handleNoteData: (data: Note) => void;
@@ -121,25 +121,14 @@ export const useNoteEditingStore = create<NoteEditingState>((set, get) => {
   let listenersSetup = false;
   let connectOnceHandler: (() => void) | null = null;
   let cleanupTimeout: NodeJS.Timeout | null = null; // Debounce cleanup for React Strict Mode
+  let boundHandlers: Array<[string, (...args: any[]) => void]> = [];
 
-  // Helper to remove all event listeners from socket
-  const removeAllListeners = (socket: Socket) => {
-    const events = [
-      'connect',
-      'disconnect',
-      'userJoined',
-      'userLeft',
-      'userTyping',
-      'userStoppedTyping',
-      'operationApplied',
-      'noteUpdated',
-      'cursorMoved',
-      'cursorRemoved',
-      'noteData'
-    ];
-    events.forEach(event => {
-      socket.removeAllListeners(event);
+  // Detach only the listeners registered by this store (never wipe shared socket listeners)
+  const detachListeners = (socket: Socket) => {
+    boundHandlers.forEach(([event, handler]) => {
+      socket.off(event, handler);
     });
+    boundHandlers = [];
 
     if (connectOnceHandler) {
       socket.off('connect', connectOnceHandler);
@@ -260,65 +249,69 @@ export const useNoteEditingStore = create<NoteEditingState>((set, get) => {
         return;
       }
 
-      // If noteId changed, clean up previous listeners
+      // If noteId changed, leave previous room and detach its listeners
       if (currentNoteId !== null && currentNoteId !== noteId) {
-        removeAllListeners(socket);
+        detachListeners(socket);
+        socket.emit('leaveNote', currentNoteId);
+        set({ activeUsers: [], typingUsers: [], cursorPositions: new Map() });
       }
 
       currentNoteId = noteId;
       set({ socket, noteId, isConnected: socket.connected });
 
       const setupListeners = () => {
-        // Remove any existing listeners before adding new ones (defensive)
-        removeAllListeners(socket);
+        detachListeners(socket);
 
-        socket.on('connect', () => {
+        const register = (event: string, handler: (...args: any[]) => void) => {
+          boundHandlers.push([event, handler]);
+          socket.on(event, handler);
+        };
+
+        register('connect', () => {
           set({ isConnected: true });
           socket.emit('joinNote', noteId);
         });
 
-        socket.on('disconnect', () => {
+        register('disconnect', () => {
           set({ isConnected: false });
         });
 
-        socket.on('userJoined', (data) => {
-          console.log('[Socket] userJoined event received:', data);
+        register('userJoined', (data) => {
           get().handleUserJoined(data);
         });
 
-        socket.on('userLeft', (data) => {
-          console.log('[Socket] userLeft event received:', data);
+        register('userLeft', (data) => {
           get().handleUserLeft(data);
         });
 
-        socket.on('userTyping', (data) => {
+        register('userTyping', (data) => {
           get().handleUserTyping(data);
         });
 
-        socket.on('userStoppedTyping', (data) => {
+        register('userStoppedTyping', (data) => {
           get().handleUserStoppedTyping(data);
         });
 
-        socket.on('operationApplied', (data) => {
+        register('operationApplied', (data) => {
           get().handleOperationApplied(data);
         });
 
-        socket.on('noteUpdated', (data) => {
+        register('noteUpdated', (data) => {
           get().handleNoteUpdated(data);
         });
 
-        socket.on('cursorMoved', (data) => {
+        register('cursorMoved', (data) => {
           get().handleCursorMoved(data);
         });
 
-        socket.on('cursorRemoved', (data: { userId: string; timestamp: number }) => {
+        register('cursorRemoved', (data: { userId: string; timestamp: number }) => {
           const { cursorPositions } = get();
           const newCursors = new Map(cursorPositions);
           newCursors.delete(data.userId);
           set({ cursorPositions: newCursors });
         });
 
-        socket.on('noteData', (data) => {
+        register('noteData', (data) => {
           get().handleNoteData(data);
         });
 
@@ -326,18 +319,18 @@ export const useNoteEditingStore = create<NoteEditingState>((set, get) => {
       };
 
       if (socket.connected) {
-        // CRITICAL: Set up listeners FIRST, then emit joinNote
-        // This prevents the race condition where userJoined event is missed
+        // Set up listeners FIRST so userJoined isn't missed
         setupListeners();
-        // Now emit joinNote AFTER listeners are ready
         socket.emit('joinNote', noteId);
-        console.log('[Socket] Emitted joinNote for:', noteId);
       } else {
-        // Remove any existing connect handler before adding new one
         if (connectOnceHandler) {
           socket.off('connect', connectOnceHandler);
         }
-        connectOnceHandler = setupListeners;
+        connectOnceHandler = () => {
+          set({ isConnected: true });
+          setupListeners();
+          socket.emit('joinNote', noteId);
+        };
         socket.once('connect', connectOnceHandler);
       }
     },
@@ -346,16 +339,13 @@ export const useNoteEditingStore = create<NoteEditingState>((set, get) => {
       const { socket, noteId } = get();
 
       // Debounce cleanup to handle React Strict Mode double-mount
-      // If reinitializeSocket is called within 150ms, cleanup will be cancelled
       if (cleanupTimeout) {
         clearTimeout(cleanupTimeout);
       }
 
       cleanupTimeout = setTimeout(() => {
-        console.log('[Socket] Executing cleanup for noteId:', noteId);
-
         if (socket) {
-          removeAllListeners(socket);
+          detachListeners(socket);
 
           if (noteId) {
             socket.emit('leaveNote', noteId);
@@ -365,9 +355,13 @@ export const useNoteEditingStore = create<NoteEditingState>((set, get) => {
         currentNoteId = null;
         listenersSetup = false;
         cleanupTimeout = null;
-        // Don't clear activeUsers - let server events drive state updates
-        // Only clear local connection state
-        set({ noteId: null });
+        set({
+          noteId: null,
+          socket: null,
+          activeUsers: [],
+          typingUsers: [],
+          cursorPositions: new Map(),
+        });
       }, 150);
     },
 
@@ -499,6 +493,9 @@ export const useNoteEditingStore = create<NoteEditingState>((set, get) => {
     },
 
     handleOperationApplied: (data) => {
+      if (data.conflicts && data.conflicts.length > 0) {
+        toast.warning('Conflicts detected and resolved', { duration: 3000 });
+      }
       // Reserved for future HTML-aware operation support
       if (data.updatedContent !== undefined && data.updatedContent !== null) {
         const { content: currentContent } = get();

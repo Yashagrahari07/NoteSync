@@ -1,4 +1,5 @@
 const NoteService = require("../services/note.service");
+const { toBroadcastNote } = require("../utils/noteAccess");
 
 const createNote = async (req, res) => {
   try {
@@ -53,13 +54,12 @@ const updateNote = async (req, res) => {
       const noteIdStr = updated._id.toString();
       const room = io.sockets.adapter.rooms.get(noteIdStr);
       if (room) {
-        // Emit noteUpdated with author metadata so frontend can differentiate save vs sync
+        // Emit noteUpdated without per-user prefs, with author metadata to differentiate save vs sync
         io.to(noteIdStr).emit('noteUpdated', {
-          ...updated,
+          ...toBroadcastNote(updated),
           savedBy: req.user._id.toString(),
           savedAt: updated.updatedOn,
         });
-        console.log(`Broadcasted REST API update for note ${noteIdStr} to ${room.size} users`);
       }
     }
 
@@ -107,7 +107,26 @@ const removeCollaborator = async (req, res) => {
   try {
     const { id: noteId, collaboratorId } = req.params;
 
-    const updatedNote = await NoteService.removeCollaborator(noteId, collaboratorId, req.user._id);
+    const { note: updatedNote, removedCollaborator } = await NoteService.removeCollaborator(noteId, collaboratorId, req.user._id);
+
+    const io = req.app.get('io');
+    if (io) {
+      const noteIdStr = noteId.toString();
+      const broadcastNote = toBroadcastNote(updatedNote);
+      io.to(noteIdStr).emit('collaboratorRemoved', {
+        note: broadcastNote,
+        collaborator: removedCollaborator,
+        timestamp: Date.now()
+      });
+      io.to(noteIdStr).emit('notification', {
+        type: 'collaboratorRemoved',
+        message: `${removedCollaborator.fullname} was removed as a collaborator`,
+        userId: removedCollaborator.userId,
+        userFullname: removedCollaborator.fullname,
+        timestamp: Date.now()
+      });
+    }
+
     res.status(200).json({ success: true, data: updatedNote });
   } catch (err) {
     res.status(500).json({ success: false, error: { message: err.message } });

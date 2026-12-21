@@ -370,11 +370,19 @@ exports.removeCollaborator = async (noteId, collaboratorId, userId) => {
   }
 
   return {
-    ...note.toObject(),
-    collaborators: note.collaborators.map((collab) => ({
-      email: collab.email,
-      fullname: collab.fullname,
-    })),
+    note: {
+      ...note.toObject(),
+      collaborators: note.collaborators.map((collab) => ({
+        userId: collab.userId,
+        email: collab.email,
+        fullname: collab.fullname,
+      })),
+    },
+    removedCollaborator: {
+      userId: removedCollaborator.userId?.toString(),
+      email: removedCollaborator.email,
+      fullname: removedCollaborator.fullname,
+    }
   };
 };
 

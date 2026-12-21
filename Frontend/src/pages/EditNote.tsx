@@ -71,6 +71,7 @@ export default function EditNote() {
     tags,
     activeUsers,
     typingUsers,
+    socket,
     setNote,
     updateTitle,
     updateDescription,
@@ -99,13 +100,7 @@ export default function EditNote() {
 
   // Listen for additional socket events (collaborator changes, conflicts, etc.)
   useEffect(() => {
-    const socket = useNoteEditingStore.getState().socket;
     if (!socket) return;
-
-    const handleLiveEdit = (_data: { note: any; editor: { fullname: string; userId: string }; timestamp: number }) => {
-      // Typing indicator in UI already shows who is editing
-      // No need for toast notification
-    };
 
     const handleCollaboratorAdded = (data: { note: any; collaborator: { userId: string; fullname: string; email: string }; timestamp: number }) => {
       toast.success(`${data.collaborator.fullname} was added as a collaborator`, { duration: 3000 });
@@ -113,12 +108,6 @@ export default function EditNote() {
 
     const handleCollaboratorRemoved = (data: { note: any; collaborator: { userId: string; fullname: string; email: string }; timestamp: number }) => {
       toast.info(`${data.collaborator.fullname} was removed as a collaborator`, { duration: 3000 });
-    };
-
-    const handleOperationApplied = (data: { operation: any; conflicts: any[]; resolution: any; updatedContent: string; timestamp: number }) => {
-      if (data.conflicts && data.conflicts.length > 0) {
-        toast.warning('Conflicts detected and resolved', { duration: 3000 });
-      }
     };
 
     const handleConflictResolved = (_data: { conflicts: any[]; resolution: any; timestamp: number }) => {
@@ -129,29 +118,18 @@ export default function EditNote() {
       toast.success(`Note restored to version ${data.version}`, { duration: 3000 });
     };
 
-    const handleRateLimitExceeded = (data: { message: string; retryAfter: number; code: string }) => {
-      toast.error(data.message || 'Rate limit exceeded. Please slow down.', { duration: 5000 });
-    };
-
-
-    socket.on('liveEdit', handleLiveEdit);
     socket.on('collaboratorAdded', handleCollaboratorAdded);
     socket.on('collaboratorRemoved', handleCollaboratorRemoved);
-    socket.on('operationApplied', handleOperationApplied);
     socket.on('conflictResolved', handleConflictResolved);
     socket.on('versionRestored', handleVersionRestored);
-    socket.on('rateLimitExceeded', handleRateLimitExceeded);
 
     return () => {
-      socket.off('liveEdit', handleLiveEdit);
       socket.off('collaboratorAdded', handleCollaboratorAdded);
       socket.off('collaboratorRemoved', handleCollaboratorRemoved);
-      socket.off('operationApplied', handleOperationApplied);
       socket.off('conflictResolved', handleConflictResolved);
       socket.off('versionRestored', handleVersionRestored);
-      socket.off('rateLimitExceeded', handleRateLimitExceeded);
     };
-  }, [user?._id]);
+  }, [socket]);
 
   // Autosave function with debouncing
   const performSave = async () => {

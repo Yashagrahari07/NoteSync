@@ -10,7 +10,7 @@ const RATE_LIMITS = {
 };
 
 // Cleanup old entries periodically
-setInterval(() => {
+const cleanupTimer = setInterval(() => {
   const now = Date.now();
   for (const [key, value] of rateLimitMap.entries()) {
     if (now > value.resetTime) {
@@ -18,6 +18,7 @@ setInterval(() => {
     }
   }
 }, 5 * 60 * 1000);
+cleanupTimer.unref();
 
 module.exports.socketRateLimit = (socket, event, customLimit = null) => {
   const limit = customLimit || RATE_LIMITS[event] || { maxRequests: 20, windowMs: 60000 };

@@ -8,12 +8,13 @@ interface AuthState {
   token: string | null;
   isAuthenticated: boolean;
   setAuth: (user: User, token: string) => void;
+  updateToken: (token: string) => void;
   clearAuth: () => void;
   checkAuth: () => boolean;
 }
 
 // Helper to decode JWT and check expiry
-const isTokenExpired = (token: string): boolean => {
+export const isTokenExpired = (token: string): boolean => {
   try {
     const payload = JSON.parse(atob(token.split('.')[1])) as { exp: number };
     const exp = payload.exp * 1000; // Convert to milliseconds
@@ -32,6 +33,10 @@ export const useAuthStore = create<AuthState>()(
       setAuth: (user, token) => {
         setCookie('authToken', token, 7); // 7 days
         set({ user, token, isAuthenticated: true });
+      },
+      updateToken: (token) => {
+        setCookie('authToken', token, 7);
+        set({ token, isAuthenticated: true });
       },
       clearAuth: () => {
         deleteCookie('authToken');

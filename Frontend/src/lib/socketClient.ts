@@ -44,8 +44,15 @@ export const getSocketClient = (token?: string): Socket | null => {
 
   socketInstance.on('connect_error', (error) => {
     console.error('Socket connection error:', error);
-    if (error.message.includes('authentication') || error.message.includes('Authentication') || error.message.includes('Unauthorized')) {
+    const msg = error.message || '';
+    if (
+      msg.includes('authentication') ||
+      msg.includes('Authentication') ||
+      msg.includes('Unauthorized') ||
+      msg.includes('User not found')
+    ) {
       useAuthStore.getState().clearAuth();
+      disconnectSocketClient();
       window.location.href = '/login';
     }
   });
@@ -60,9 +67,13 @@ export const getSocketClient = (token?: string): Socket | null => {
   socketInstance.on('error', (error: { message?: string; code?: string }) => {
     if (error.code === 'TOKEN_EXPIRED' || error.code === 'AUTH_FAILED') {
       useAuthStore.getState().clearAuth();
+      disconnectSocketClient();
       window.location.href = '/login';
-    } else {
-      console.error('Socket Error:', error.message || 'An error occurred');
+    } else if (error.code !== 'LEGACY_OT_DISABLED') {
+      toast.error(error.message || 'Realtime connection error', {
+        id: `socket-error-${error.code || 'generic'}`,
+        duration: 4000,
+      });
     }
   });
 

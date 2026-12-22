@@ -32,6 +32,7 @@ function NoteMetadataComponent({
   const [localDescription, setLocalDescription] = useState(description);
   const [isSavingDescription, setIsSavingDescription] = useState(false);
   const lastSavedDescriptionRef = useRef(description);
+  const savingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Sync local description from prop changes
   useEffect(() => {
@@ -53,7 +54,8 @@ function NoteMetadataComponent({
       lastSavedDescriptionRef.current = value;
       setIsSavingDescription(true);
       onDescriptionSave(value);
-      setTimeout(() => setIsSavingDescription(false), 500);
+      if (savingTimerRef.current) clearTimeout(savingTimerRef.current);
+      savingTimerRef.current = setTimeout(() => setIsSavingDescription(false), 500);
     }
   }, [onDescriptionSave]);
 
@@ -62,6 +64,7 @@ function NoteMetadataComponent({
   useEffect(() => {
     return () => {
       debouncedSave.cancel();
+      if (savingTimerRef.current) clearTimeout(savingTimerRef.current);
     };
   }, [note._id, debouncedSave]);
 
@@ -69,10 +72,14 @@ function NoteMetadataComponent({
     debouncedSave.cancel();
     saveIfChanged(localDescription);
   }, [localDescription, debouncedSave, saveIfChanged]);
-  // Calculate statistics
+  // Calculate statistics (preserve spaces between HTML block tags)
   const stats = useMemo(() => {
-    const textContent = content.replace(/<[^>]*>/g, '').trim();
-    const words = textContent.split(/\s+/).filter(word => word.length > 0);
+    const textContent = content
+      .replace(/<\/?(p|div|li|br|h[1-6]|blockquote|pre)[^>]*>/gi, ' ')
+      .replace(/<[^>]*>/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const words = textContent ? textContent.split(' ') : [];
     const wordCount = words.length;
     const charCount = textContent.length;
     const charCountNoSpaces = textContent.replace(/\s/g, '').length;

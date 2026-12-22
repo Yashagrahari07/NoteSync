@@ -27,18 +27,26 @@ const defaultSettings = {
 export function NoteSettings({ note, noteId }: NoteSettingsProps) {
   const updateNoteSettings = useUpdateNoteSettings();
 
-  const [notificationSettings, setNotificationSettings] = useState(
-    note.settings?.notifications || defaultSettings.notifications
-  );
-  const [realTimeSettings, setRealTimeSettings] = useState(
-    note.settings?.realTime || defaultSettings.realTime
-  );
+  const [notificationSettings, setNotificationSettings] = useState({
+    ...defaultSettings.notifications,
+    ...note.settings?.notifications,
+  });
+  const [realTimeSettings, setRealTimeSettings] = useState({
+    ...defaultSettings.realTime,
+    ...note.settings?.realTime,
+  });
 
-  // Update state when note changes
+  // Update state when note changes (deep-merge so partial server objects keep defaults)
   useEffect(() => {
     if (note.settings) {
-      setNotificationSettings(note.settings.notifications || defaultSettings.notifications);
-      setRealTimeSettings(note.settings.realTime || defaultSettings.realTime);
+      setNotificationSettings({
+        ...defaultSettings.notifications,
+        ...note.settings.notifications,
+      });
+      setRealTimeSettings({
+        ...defaultSettings.realTime,
+        ...note.settings.realTime,
+      });
     }
   }, [note.settings]);
 

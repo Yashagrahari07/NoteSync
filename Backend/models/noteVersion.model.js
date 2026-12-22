@@ -14,11 +14,14 @@ const noteVersionSchema = new Schema({
   },
   content: { 
     type: String, 
-    required: true 
+    default: '' 
   },
   title: { 
     type: String, 
-    required: true 
+    default: '' 
+  },
+  yjsState: {
+    type: Buffer,
   },
   createdBy: { 
     type: mongoose.Schema.Types.ObjectId, 

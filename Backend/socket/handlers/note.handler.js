@@ -203,9 +203,6 @@ module.exports.handleLeaveNote = async (socket, noteId, activeUsers, io) => {
 
     const result = removeActiveSocket(activeUsers, noteIdStr, socket.id);
     if (result && result.isLastTab) {
-      const cursorHandlers = require('./cursor.handler');
-      await cursorHandlers.handleCursorCleanup(socket, noteIdStr, io);
-
       io.to(noteIdStr).emit('userLeft', {
         user: { fullname: result.fullname, userId: result.userId },
         activeUsers: result.activeUsersList
@@ -226,13 +223,9 @@ module.exports.handleLeaveNote = async (socket, noteId, activeUsers, io) => {
 
 module.exports.handleDisconnect = async (socket, activeUsers, io) => {
   try {
-    const cursorHandlers = require('./cursor.handler');
-
     for (const noteIdStr of Array.from(activeUsers.keys())) {
       const result = removeActiveSocket(activeUsers, noteIdStr, socket.id);
       if (result && result.isLastTab) {
-        await cursorHandlers.handleCursorCleanup(socket, noteIdStr, io);
-
         if (result.activeUsersList.length > 0) {
           io.to(noteIdStr).emit('userLeft', {
             user: { fullname: result.fullname, userId: result.userId },

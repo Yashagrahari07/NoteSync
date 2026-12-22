@@ -227,15 +227,41 @@ exports.getNoteById = async (id, userId) => {
 };
 
 exports.updateNote = async (id, data, userId) => {
-  // Remove createdOn from data if present to prevent it from being updated
-  const { createdOn, ...updateData } = data;
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    const err = new Error('Invalid update payload');
+    err.status = 400;
+    throw err;
+  }
+
+  const existing = await Note.findOne({
+    _id: id,
+    $or: [{ userId }, { "collaborators.userId": userId }]
+  })
+    .select('collabEngine')
+    .lean();
+
+  if (!existing) {
+    return null;
+  }
+
+  // Strict field allowlist — prevent mass assignment / ownership hijack
+  const allowedUpdates = { updatedOn: Date.now() };
+  if (typeof data.title === 'string') allowedUpdates.title = data.title;
+  if (typeof data.description === 'string') allowedUpdates.description = data.description;
+  if (Array.isArray(data.tags)) {
+    allowedUpdates.tags = data.tags.filter((t) => typeof t === 'string');
+  }
+  // For Yjs notes, Hocuspocus is the single source of truth for document content
+  if (existing.collabEngine !== 'yjs' && typeof data.content === 'string') {
+    allowedUpdates.content = data.content;
+  }
 
   return await Note.findOneAndUpdate(
     { _id: id, $or: [{ userId }, { "collaborators.userId": userId }] },
-    { ...updateData, updatedOn: Date.now() },
-    { new: true }
+    { $set: allowedUpdates },
+    { new: true, runValidators: true }
   )
-    .select('title content description tags isPinned updatedOn createdOn owner collaborators quote settings')
+    .select('title content plainText collabEngine description tags isPinned updatedOn createdOn owner collaborators userId quote settings')
     .lean();
 };
 

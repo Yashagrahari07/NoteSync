@@ -13,6 +13,15 @@ const noteSchema = new Schema({
     type: String,
     default: ""
   },
+  plainText: {
+    type: String,
+    default: ""
+  },
+  collabEngine: {
+    type: String,
+    enum: ["legacy", "yjs"],
+    default: "yjs"
+  },
   description: {
     type: String,
     default: "",
@@ -77,16 +86,6 @@ const noteSchema = new Schema({
       showPresence: { type: Boolean, default: true }
     }
   },
-  // Phase 1: Enhanced real-time collaboration fields
-  cursorPositions: [{
-    userId: { type: mongoose.Schema.Types.ObjectId, ref: "user" },
-    userFullname: String,
-    position: {
-      line: Number,
-      ch: Number
-    },
-    timestamp: { type: Date, default: Date.now }
-  }],
   createdOn: {
     type: Date,
     default: Date.now
@@ -106,7 +105,6 @@ noteSchema.pre("save", function (next) {
 noteSchema.index({ userId: 1, updatedOn: -1 });
 noteSchema.index({ 'collaborators.userId': 1 });
 noteSchema.index({ tags: 1 });
-noteSchema.index({ isPinned: 1, updatedOn: -1 });
 noteSchema.index(
   { title: 'text', content: 'text', description: 'text', tags: 'text' },
   { weights: { title: 10, tags: 5, description: 3, content: 1 }, name: 'note_text_search' }

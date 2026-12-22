@@ -1,5 +1,7 @@
 const NoteService = require("../services/note.service");
+const NoteYjsState = require("../models/noteYjsState.model");
 const { toBroadcastNote } = require("../utils/noteAccess");
+const { closeUserConnections, closeDocumentConnections } = require("../collab");
 
 const createNote = async (req, res) => {
   try {
@@ -65,7 +67,7 @@ const updateNote = async (req, res) => {
 
     res.status(200).json({ success: true, data: updated });
   } catch (err) {
-    res.status(500).json({ success: false, error: { message: err.message } });
+    res.status(err.status || 500).json({ success: false, error: { message: err.message } });
   }
 };
 
@@ -82,6 +84,17 @@ const deleteNote = async (req, res) => {
     }
 
     if (result.success) {
+      const noteIdStr = req.params.id.toString();
+      const io = req.app.get('io');
+      if (io) {
+        io.to(noteIdStr).emit('noteDeleted', {
+          noteId: noteIdStr,
+          deletedBy: req.user._id.toString(),
+          timestamp: Date.now(),
+        });
+      }
+      closeDocumentConnections(noteIdStr);
+      await NoteYjsState.deleteOne({ noteId: req.params.id });
       return res.status(200).json({ message: "Note deleted successfully" });
     }
 
@@ -125,7 +138,19 @@ const removeCollaborator = async (req, res) => {
         userFullname: removedCollaborator.fullname,
         timestamp: Date.now()
       });
+
+      // Immediately evict removed collaborator's Socket.IO room membership
+      const targetUserId = removedCollaborator.userId?.toString() || collaboratorId.toString();
+      const roomSockets = await io.in(noteIdStr).fetchSockets();
+      for (const s of roomSockets) {
+        if (s.userId?.toString() === targetUserId) {
+          s.leave(noteIdStr);
+        }
+      }
     }
+
+    // Immediately revoke live Hocuspocus /collab connection(s)
+    closeUserConnections(noteId, removedCollaborator.userId || collaboratorId);
 
     res.status(200).json({ success: true, data: updatedNote });
   } catch (err) {

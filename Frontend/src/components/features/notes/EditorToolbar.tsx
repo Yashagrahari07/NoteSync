@@ -1,4 +1,4 @@
-import { memo, useState, useCallback } from 'react';
+import { useState, useCallback } from 'react';
 import { Editor } from '@tiptap/react';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
@@ -32,6 +32,7 @@ import {
 
 interface EditorToolbarProps {
   editor: Editor | null;
+  syncStatus?: 'synced' | 'syncing' | 'offline';
 }
 
 const LINK_PROTOCOLS = ['http:', 'https:', 'mailto:'];
@@ -40,7 +41,7 @@ const IMAGE_PROTOCOLS = ['http:', 'https:'];
 function normalizeSafeUrl(raw: string, allowedProtocols: string[], allowHash = false): string | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
-  if (trimmed.startsWith('/')) return trimmed;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed;
   if (allowHash && trimmed.startsWith('#')) return trimmed;
 
   const hasScheme = /^[a-z][a-z0-9+.-]*:/i.test(trimmed);
@@ -57,7 +58,7 @@ function normalizeSafeUrl(raw: string, allowedProtocols: string[], allowHash = f
   }
 }
 
-function EditorToolbarComponent({ editor }: EditorToolbarProps) {
+function EditorToolbarComponent({ editor, syncStatus }: EditorToolbarProps) {
   const [linkDialogOpen, setLinkDialogOpen] = useState(false);
   const [imageDialogOpen, setImageDialogOpen] = useState(false);
   const [linkUrl, setLinkUrl] = useState('');
@@ -275,8 +276,25 @@ function EditorToolbarComponent({ editor }: EditorToolbarProps) {
       </Button>
       </div>
       <div className="flex items-center gap-1.5 ml-auto px-2 py-1 text-xs text-muted-foreground">
-        <Zap className="h-3.5 w-3.5 text-primary" />
-        <span>autosave</span>
+        <Zap
+          className={cn(
+            'h-3.5 w-3.5',
+            syncStatus === 'offline'
+              ? 'text-destructive'
+              : syncStatus === 'syncing'
+              ? 'text-[hsl(var(--warning))] animate-pulse'
+              : 'text-[hsl(var(--success))]'
+          )}
+        />
+        <span>
+          {syncStatus === 'offline'
+            ? 'offline'
+            : syncStatus === 'syncing'
+            ? 'syncing...'
+            : syncStatus === 'synced'
+            ? 'synced'
+            : 'autosave'}
+        </span>
       </div>
       </div>
 
@@ -397,4 +415,4 @@ function EditorToolbarComponent({ editor }: EditorToolbarProps) {
   );
 }
 
-export const EditorToolbar = memo(EditorToolbarComponent);
+export const EditorToolbar = EditorToolbarComponent;

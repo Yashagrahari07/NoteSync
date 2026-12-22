@@ -2,6 +2,8 @@ export interface Note {
   _id: string;
   title: string;
   content: string;
+  plainText?: string;
+  collabEngine?: 'legacy' | 'yjs';
   description?: string;
   userId: string;
   tags?: string[];

@@ -15,17 +15,6 @@ export interface NoteVersion {
   conflictResolved?: boolean;
 }
 
-export interface PendingOperation {
-  _id: string;
-  noteId: string;
-  type: string;
-  position: number;
-  content?: string;
-  userId: string;
-  userFullname: string;
-  timestamp: number;
-}
-
 export const useVersionHistory = (noteId: string, limit: number = 10) => {
   return useQuery<NoteVersion[], Error>({
     queryKey: ['versionHistory', noteId, limit],
@@ -55,7 +44,7 @@ export const useVersion = (noteId: string, version: number) => {
 
 export const useRestoreVersion = () => {
   const queryClient = useQueryClient();
-  
+
   return useMutation<Note, Error, { noteId: string; version: number }>({
     mutationFn: async ({ noteId, version }) => {
       const data = await apiClient.post<ApiResponse<Note>>(
@@ -71,31 +60,3 @@ export const useRestoreVersion = () => {
     },
   });
 };
-
-export const usePendingOperations = (noteId: string) => {
-  return useQuery<PendingOperation[], Error>({
-    queryKey: ['pendingOperations', noteId],
-    queryFn: async () => {
-      const data = await apiClient.get<ApiResponse<PendingOperation[]>>(
-        `/conflict-resolution/${noteId}/operations`
-      );
-      return data.data || [];
-    },
-    enabled: !!noteId,
-    refetchInterval: 5000, // Refetch every 5 seconds
-  });
-};
-
-export const useClearResolvedConflicts = () => {
-  const queryClient = useQueryClient();
-  
-  return useMutation<void, Error, string>({
-    mutationFn: async (noteId: string) => {
-      await apiClient.delete(`/conflict-resolution/${noteId}/operations`);
-    },
-    onSuccess: (_, noteId) => {
-      queryClient.invalidateQueries({ queryKey: ['pendingOperations', noteId] });
-    },
-  });
-};
-

@@ -1,8 +1,9 @@
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
 import { Navbar } from '@/components/layout/Navbar';
-import { RichTextEditor } from '@/components/features/notes/RichTextEditor';
+import { CollaborativeEditor, type AwarenessUser } from '@/components/features/notes/CollaborativeEditor';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -30,11 +31,10 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { ArrowLeft, Pin, Users, Plus, X, MoreVertical, Trash2, History, Settings, Pencil } from 'lucide-react';
+import { ArrowLeft, Pin, Users, Plus, X, MoreVertical, Trash2, History, Settings } from 'lucide-react';
 import { useNote, useUpdateNote, useTogglePinNote, useAddCollaborator, useRemoveCollaborator, useDeleteNote } from '@/hooks/api/useNotes';
 import { toast } from 'sonner';
 import { LoadingSpinner } from '@/components/LoadingSpinner';
-import { TypingIndicator } from '@/components/features/notes/TypingIndicator';
 import { ActiveUsers } from '@/components/features/notes/ActiveUsers';
 import { VersionHistory } from '@/components/features/notes/VersionHistory';
 import { NoteMetadata } from '@/components/features/notes/NoteMetadata';
@@ -47,13 +47,17 @@ import { useDebouncedCallback } from 'use-debounce';
 export default function EditNote() {
   const { noteId } = useParams<{ noteId: string }>();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [newTag, setNewTag] = useState('');
   const [collaboratorEmail, setCollaboratorEmail] = useState('');
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [showVersionHistory, setShowVersionHistory] = useState(false);
   const [showSettingsDialog, setShowSettingsDialog] = useState(false);
   const isSavingRef = useRef(false);
+  const loadedNoteIdRef = useRef<string | null>(null);
   const previousSaveDataRef = useRef<{ title: string; content: string; description: string; tags: string[] } | null>(null);
+  const [yjsUsers, setYjsUsers] = useState<AwarenessUser[]>([]);
+  const [yjsContent, setYjsContent] = useState('');
 
   const { data: note, isLoading } = useNote(noteId || '');
   const updateNoteMutation = useUpdateNote();
@@ -61,25 +65,21 @@ export default function EditNote() {
   const addCollaboratorMutation = useAddCollaborator();
   const removeCollaboratorMutation = useRemoveCollaborator();
   const deleteNoteMutation = useDeleteNote();
-  const { user } = useAuthStore();
+  const user = useAuthStore((s) => s.user);
 
-  // Zustand store for note editing
-  const {
-    title,
-    content,
-    description,
-    tags,
-    activeUsers,
-    typingUsers,
-    socket,
-    lastRemoteSync,
-    setNote,
-    updateTitle,
-    updateDescription,
-    updateTags,
-    initializeSocket,
-    cleanupSocket,
-  } = useNoteEditingStore();
+  // Targeted Zustand selectors (avoid re-rendering entire page on presence updates)
+  const title = useNoteEditingStore((s) => s.title);
+  const content = useNoteEditingStore((s) => s.content);
+  const description = useNoteEditingStore((s) => s.description);
+  const tags = useNoteEditingStore((s) => s.tags);
+  const socket = useNoteEditingStore((s) => s.socket);
+  const lastRemoteSync = useNoteEditingStore((s) => s.lastRemoteSync);
+  const setNote = useNoteEditingStore((s) => s.setNote);
+  const updateTitle = useNoteEditingStore((s) => s.updateTitle);
+  const updateDescription = useNoteEditingStore((s) => s.updateDescription);
+  const updateTags = useNoteEditingStore((s) => s.updateTags);
+  const initializeSocket = useNoteEditingStore((s) => s.initializeSocket);
+  const cleanupSocket = useNoteEditingStore((s) => s.cleanupSocket);
 
   // Initialize socket only when noteId changes (not when note data updates)
   useEffect(() => {
@@ -92,10 +92,18 @@ export default function EditNote() {
     };
   }, [noteId, initializeSocket, cleanupSocket]);
 
-  // Update store data when note changes (without reinitializing socket)
+  // Hydrate editor store ONLY on initial load / note switch — never overwrite live edits on metadata refetches
   useEffect(() => {
-    if (note && noteId) {
+    if (note && noteId && loadedNoteIdRef.current !== note._id) {
+      loadedNoteIdRef.current = note._id;
       setNote(note);
+      setYjsContent(note.content || '');
+      previousSaveDataRef.current = {
+        title: note.title || '',
+        content: note.content || '',
+        description: note.description || '',
+        tags: note.tags || [],
+      };
     }
   }, [note, noteId, setNote]);
 
@@ -104,15 +112,34 @@ export default function EditNote() {
     if (!socket) return;
 
     const handleCollaboratorAdded = (data: { note: any; collaborator: { userId: string; fullname: string; email: string }; timestamp: number }) => {
+      if (noteId) {
+        queryClient.invalidateQueries({ queryKey: ['notes', noteId] });
+      }
       if (useNoteEditingStore.getState().note?.settings?.notifications?.collaboratorChanges !== false) {
         toast.success(`${data.collaborator.fullname} was added as a collaborator`, { duration: 3000 });
       }
     };
 
     const handleCollaboratorRemoved = (data: { note: any; collaborator: { userId: string; fullname: string; email: string }; timestamp: number }) => {
+      const currentUserId = useAuthStore.getState().user?._id?.toString();
+      if (data.collaborator.userId?.toString() === currentUserId) {
+        toast.error('You were removed from this note', { duration: 4000 });
+        queryClient.invalidateQueries({ queryKey: ['notes'] });
+        navigate('/dashboard');
+        return;
+      }
+      if (noteId) {
+        queryClient.invalidateQueries({ queryKey: ['notes', noteId] });
+      }
       if (useNoteEditingStore.getState().note?.settings?.notifications?.collaboratorChanges !== false) {
         toast.info(`${data.collaborator.fullname} was removed as a collaborator`, { duration: 3000 });
       }
+    };
+
+    const handleNoteDeleted = () => {
+      toast.error('This note was deleted', { duration: 4000 });
+      queryClient.invalidateQueries({ queryKey: ['notes'] });
+      navigate('/dashboard');
     };
 
     const handleConflictResolved = (_data: { conflicts: any[]; resolution: any; timestamp: number }) => {
@@ -120,33 +147,43 @@ export default function EditNote() {
     };
 
     const handleVersionRestored = (data: { note: any; version: number; restoredBy: string; timestamp: number }) => {
+      if (noteId) {
+        queryClient.invalidateQueries({ queryKey: ['versionHistory', noteId] });
+      }
       toast.success(`Note restored to version ${data.version}`, { duration: 3000 });
     };
 
     socket.on('collaboratorAdded', handleCollaboratorAdded);
     socket.on('collaboratorRemoved', handleCollaboratorRemoved);
+    socket.on('noteDeleted', handleNoteDeleted);
     socket.on('conflictResolved', handleConflictResolved);
     socket.on('versionRestored', handleVersionRestored);
 
     return () => {
       socket.off('collaboratorAdded', handleCollaboratorAdded);
       socket.off('collaboratorRemoved', handleCollaboratorRemoved);
+      socket.off('noteDeleted', handleNoteDeleted);
       socket.off('conflictResolved', handleConflictResolved);
       socket.off('versionRestored', handleVersionRestored);
     };
-  }, [socket]);
+  }, [socket, noteId, navigate, queryClient]);
 
   // Autosave function with debouncing
   const performSave = async () => {
     if (!noteId || isSavingRef.current) return;
 
-    const currentData = { title, content, description, tags };
+    const latest = useNoteEditingStore.getState();
+    const currentData = {
+      title: latest.title,
+      content: latest.content,
+      description: latest.description,
+      tags: latest.tags,
+    };
 
     // Skip if data hasn't changed
     if (previousSaveDataRef.current) {
       const hasChanged =
         previousSaveDataRef.current.title !== currentData.title ||
-        previousSaveDataRef.current.content !== currentData.content ||
         previousSaveDataRef.current.description !== currentData.description ||
         JSON.stringify(previousSaveDataRef.current.tags) !== JSON.stringify(currentData.tags);
 
@@ -158,9 +195,12 @@ export default function EditNote() {
     isSavingRef.current = true;
 
     try {
+      // Hocuspocus/Yjs owns document content — REST persists metadata only
       await updateNoteMutation.mutateAsync({
         noteId,
-        ...currentData,
+        title: currentData.title,
+        description: currentData.description,
+        tags: currentData.tags,
       });
 
       previousSaveDataRef.current = currentData;
@@ -176,6 +216,7 @@ export default function EditNote() {
 
   // Reset autosave baseline and cancel pending save on note switch / unmount
   useEffect(() => {
+    loadedNoteIdRef.current = null;
     previousSaveDataRef.current = null;
     return () => {
       debouncedAutosave.cancel();
@@ -225,10 +266,6 @@ export default function EditNote() {
 
   const handleTitleChange = (newTitle: string) => {
     updateTitle(newTitle);
-  };
-
-  const handleContentChange = (_newContent: string) => {
-    // RichTextEditor handles content updates and WebSocket emission
   };
 
   const handlePinToggle = async () => {
@@ -496,11 +533,8 @@ export default function EditNote() {
         <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
           {/* Main Content */}
           <div className="lg:col-span-3 space-y-6">
-            {/* Typing Indicator */}
-            <TypingIndicator typingUsers={typingUsers} />
-
             {/* Editor Stats */}
-            <EditorStats content={content} />
+            <EditorStats content={yjsContent} />
 
             {/* Tags */}
             <div className="mb-6 space-y-2">
@@ -537,17 +571,21 @@ export default function EditNote() {
               </div>
             </div>
 
-            {/* Editor */}
+            {/* Editor (Yjs CRDT via Hocuspocus) */}
             <motion.div
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.3 }}
             >
-              <RichTextEditor
-                content={content}
-                onChange={handleContentChange}
-                noteId={noteId || ''}
-              />
+              {noteId && (
+                <CollaborativeEditor
+                  noteId={noteId}
+                  initialContent={note.content || ''}
+                  showCursors={note.settings?.realTime?.showCursors !== false}
+                  onContentChange={setYjsContent}
+                  onAwarenessUsersChange={setYjsUsers}
+                />
+              )}
             </motion.div>
 
             {/* Motivation Quote */}
@@ -579,16 +617,19 @@ export default function EditNote() {
           {/* Sidebar - Note Metadata */}
           <div className="lg:col-span-1">
             <div className="sticky top-24 space-y-6">
-              {/* Active Users (respects per-note showPresence setting) */}
+              {/* Active Users (Yjs Awareness; respects per-note showPresence setting) */}
               {note.settings?.realTime?.showPresence !== false && (
                 <div className="p-4 rounded-lg border border-border/50 bg-card">
-                  <ActiveUsers users={activeUsers} currentUserId={user?._id} />
+                  <ActiveUsers
+                    users={yjsUsers}
+                    currentUserId={user?._id}
+                  />
                 </div>
               )}
 
               <NoteMetadata
                 note={note}
-                content={content}
+                content={yjsContent}
                 description={description}
                 onDescriptionChange={updateDescription}
                 onDescriptionSave={(newDescription) => {

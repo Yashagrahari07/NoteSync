@@ -14,11 +14,14 @@ const noteVersionSchema = new Schema({
   },
   content: { 
     type: String, 
-    required: true 
+    default: '' 
   },
   title: { 
     type: String, 
-    required: true 
+    default: '' 
+  },
+  yjsState: {
+    type: Buffer,
   },
   createdBy: { 
     type: mongoose.Schema.Types.ObjectId, 
@@ -76,6 +79,7 @@ const noteVersionSchema = new Schema({
 });
 
 // Index for efficient querying
+noteVersionSchema.index({ noteId: 1, version: 1 }, { unique: true });
 noteVersionSchema.index({ noteId: 1, version: -1 });
 noteVersionSchema.index({ noteId: 1, createdAt: -1 });
 noteVersionSchema.index({ createdBy: 1, createdAt: -1 });

@@ -93,6 +93,7 @@ app.use('/notifications', notificationRoutes);
 app.use('/user-preferences', userPreferencesRoutes);
 app.use('/conflict-resolution', conflictResolutionRoutes);
 app.use('/invitations', require('./routes/invitation.routes'));
+app.use('/note-preferences', require('./routes/userNotePreferences.routes'));
 
 // Error handling middleware (must be last)
 app.use(errorHandler);

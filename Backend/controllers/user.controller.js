@@ -165,10 +165,9 @@ const updateProfile = async (req, res, next) => {
       }
     }
 
-    // Update user
+    // Update user (only fullname, email is immutable)
     const updateData = {};
     if (fullname) updateData.fullname = fullname;
-    if (email) updateData.email = email;
 
     const updatedUser = await userModel.findByIdAndUpdate(
       userId,
@@ -185,14 +184,6 @@ const updateProfile = async (req, res, next) => {
       await NoteModel.updateMany(
         { 'collaborators.userId': userId },
         { $set: { 'collaborators.$.fullname': fullname } }
-      );
-    }
-
-    // If email changed, update it in collaborators
-    if (email) {
-      await NoteModel.updateMany(
-        { 'collaborators.userId': userId },
-        { $set: { 'collaborators.$.email': email } }
       );
     }
 

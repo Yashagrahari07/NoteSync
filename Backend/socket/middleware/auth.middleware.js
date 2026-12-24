@@ -1,5 +1,6 @@
 const { verifyAccessToken } = require('../../utils/jwt.utils');
 const UserModel = require('../../models/user.model');
+const BlacklistTokenModel = require('../../models/blacklistToken.model');
 
 module.exports.socketAuth = async (socket, next) => {
   try {
@@ -10,6 +11,11 @@ module.exports.socketAuth = async (socket, next) => {
     }
 
     const decoded = verifyAccessToken(token);
+    const isBlacklisted = await BlacklistTokenModel.exists({ token });
+    if (isBlacklisted) {
+      return next(new Error('Authentication failed: token revoked'));
+    }
+
     const user = await UserModel.findById(decoded._id);
     
     if (!user) {

@@ -16,7 +16,6 @@ const EditNote = lazy(() => import('@/pages/EditNote.tsx'));
 const Login = lazy(() => import('@/pages/Login.tsx'));
 const SignUp = lazy(() => import('@/pages/SignUp.tsx'));
 const LandingPage = lazy(() => import('@/pages/LandingPage.tsx'));
-const JoinNote = lazy(() => import('@/pages/JoinNote.tsx'));
 const Settings = lazy(() => import('@/pages/Settings.tsx'));
 
 // 404 Page Component (using shadcn Button instead of native <a>)
@@ -74,16 +73,6 @@ const router = createBrowserRouter([
       <ProtectedRoute>
         <Suspense fallback={<LoadingSpinner />}>
           <EditNote />
-        </Suspense>
-      </ProtectedRoute>
-    ),
-  },
-  {
-    path: '/join-note',
-    element: (
-      <ProtectedRoute>
-        <Suspense fallback={<LoadingSpinner />}>
-          <JoinNote />
         </Suspense>
       </ProtectedRoute>
     ),

@@ -1,11 +1,46 @@
 import { QueryClient } from '@tanstack/react-query';
 import { useAuthStore } from '@/stores/auth.store';
-import { getCookie, setCookie } from '@/lib/utils';
+import { getCookie } from '@/lib/utils';
 import type { ApiError } from '@/types/api.types';
 
 // Environment variables - centralized configuration
 // Default to HTTP for local development (HTTPS requires SSL certificates)
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
+
+// Single-flight refresh promise shared by ApiClient and HocuspocusProvider
+let refreshPromise: Promise<string | null> | null = null;
+
+export const refreshAccessToken = async (): Promise<string | null> => {
+  if (refreshPromise) return refreshPromise;
+
+  refreshPromise = (async () => {
+    try {
+      const refreshResponse = await fetch(`${API_BASE_URL}/users/refresh-token`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+      });
+
+      if (!refreshResponse.ok) {
+        return null;
+      }
+
+      const refreshData = await refreshResponse.json();
+      if (!refreshData?.accessToken) {
+        return null;
+      }
+
+      useAuthStore.getState().updateToken(refreshData.accessToken);
+      return refreshData.accessToken as string;
+    } catch {
+      return null;
+    } finally {
+      refreshPromise = null;
+    }
+  })();
+
+  return refreshPromise;
+};
 
 /**
  * API Request Options Interface
@@ -67,32 +102,15 @@ class ApiClient {
       if (response.status === 401) {
         const errorData = (await response.json().catch(() => ({}))) as ApiError;
         const { code } = errorData;
-        
-        if (code === 'TOKEN_EXPIRED') {
-          // Try to refresh token
-          try {
-            const refreshResponse = await fetch(`${API_BASE_URL}/users/refresh-token`, {
-              method: 'POST',
-              credentials: 'include',
-              headers: {
-                'Content-Type': 'application/json',
-              },
-            });
-            
-            if (refreshResponse.ok) {
-              const refreshData = await refreshResponse.json();
-              if (refreshData.accessToken) {
-                setCookie('authToken', refreshData.accessToken, 7);
-                // Retry original request with new token
-                return this.request<T>(endpoint, { ...options, _retry: true });
-              }
-            }
-          } catch (refreshError) {
-            // Refresh failed, logout
-            useAuthStore.getState().clearAuth();
-            window.location.href = '/login';
-            throw refreshError;
+
+        if (code === 'TOKEN_EXPIRED' && !options._retry) {
+          const newToken = await refreshAccessToken();
+          if (newToken) {
+            return this.request<T>(endpoint, { ...options, _retry: true });
           }
+          useAuthStore.getState().clearAuth();
+          window.location.href = '/login';
+          throw new Error('Session expired. Please log in again.');
         } else if (code === 'HTTPS_REQUIRED') {
           console.error('Security Error: HTTPS is required for authentication. Please use a secure connection.');
           throw new Error('HTTPS required');

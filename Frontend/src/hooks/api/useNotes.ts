@@ -29,8 +29,25 @@ interface NotesQueryParams {
   filterType?: 'all' | 'owned' | 'shared';
 }
 
+interface PaginationInfo {
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+  hasMore: boolean;
+}
+
+interface NotesWithPagination {
+  notes: Note[];
+  pagination: PaginationInfo;
+}
+
+interface PaginatedApiResponse<T> extends ApiResponse<T> {
+  pagination?: PaginationInfo;
+}
+
 export const useNotes = (params?: NotesQueryParams) => {
-  return useQuery<Note[], Error>({
+  return useQuery<NotesWithPagination, Error>({
     queryKey: ['notes', params],
     queryFn: async () => {
       if (params?.search) {
@@ -48,9 +65,12 @@ export const useNotes = (params?: NotesQueryParams) => {
         if (params.limit) queryParams.append('limit', params.limit.toString());
         if (params.sortBy) queryParams.append('sortBy', params.sortBy);
         if (params.sortOrder) queryParams.append('sortOrder', params.sortOrder.toString());
-        
-        const data = await apiClient.get<ApiResponse<Note[]>>(`/notes/search?${queryParams.toString()}`);
-        return data.data || [];
+
+        const data = await apiClient.get<PaginatedApiResponse<Note[]>>(`/notes/search?${queryParams.toString()}`);
+        return {
+          notes: data.data || [],
+          pagination: data.pagination || { page: 1, limit: 20, total: 0, totalPages: 0, hasMore: false }
+        };
       } else {
         // Use regular endpoint with query params
         const queryParams = new URLSearchParams();
@@ -60,10 +80,13 @@ export const useNotes = (params?: NotesQueryParams) => {
         if (params?.limit) queryParams.append('limit', params.limit.toString());
         if (params?.sortBy) queryParams.append('sortBy', params.sortBy);
         if (params?.sortOrder) queryParams.append('sortOrder', params.sortOrder.toString());
-        
+
         const url = queryParams.toString() ? `/notes?${queryParams.toString()}` : '/notes';
-        const data = await apiClient.get<ApiResponse<Note[]>>(url);
-        return data.data || [];
+        const data = await apiClient.get<PaginatedApiResponse<Note[]>>(url);
+        return {
+          notes: data.data || [],
+          pagination: data.pagination || { page: 1, limit: 20, total: 0, totalPages: 0, hasMore: false }
+        };
       }
     },
   });
@@ -83,7 +106,7 @@ export const useNote = (noteId: string) => {
 
 export const useCreateNote = () => {
   const queryClient = useQueryClient();
-  
+
   return useMutation<Note, Error, CreateNoteData>({
     mutationFn: async (noteData: CreateNoteData) => {
       const data = await apiClient.post<ApiResponse<Note>>('/notes', noteData);
@@ -98,7 +121,7 @@ export const useCreateNote = () => {
 
 export const useUpdateNote = () => {
   const queryClient = useQueryClient();
-  
+
   return useMutation<Note, Error, { noteId: string } & UpdateNoteData>({
     mutationFn: async ({ noteId, ...updates }) => {
       const data = await apiClient.put<ApiResponse<Note>>(`/notes/${noteId}`, updates);
@@ -106,15 +129,13 @@ export const useUpdateNote = () => {
       return data.data;
     },
     onSuccess: (updatedNote, variables) => {
-      // Optimistically update the note cache without refetching
-      // This prevents socket reconnection issues
+      // Update single-note cache directly to avoid refetching & socket churn while editing
       queryClient.setQueryData(['notes', variables.noteId], updatedNote);
-      
-      // Invalidate the list query to update the note in the list (but don't refetch current note)
-      queryClient.invalidateQueries({ 
-        queryKey: ['notes'],
-        exact: false,
-        refetchType: 'none' // Don't refetch, just update cache
+
+      // Mark list queries stale so /dashboard refreshes when navigated back to
+      queryClient.invalidateQueries({
+        predicate: (query) =>
+          query.queryKey[0] === 'notes' && query.queryKey[1] !== variables.noteId,
       });
     },
   });
@@ -122,7 +143,7 @@ export const useUpdateNote = () => {
 
 export const useDeleteNote = () => {
   const queryClient = useQueryClient();
-  
+
   return useMutation<void, Error, string>({
     mutationFn: async (noteId: string) => {
       await apiClient.delete(`/notes/${noteId}`);
@@ -135,7 +156,7 @@ export const useDeleteNote = () => {
 
 export const useTogglePinNote = () => {
   const queryClient = useQueryClient();
-  
+
   return useMutation<Note, Error, string>({
     mutationFn: async (noteId: string) => {
       const data = await apiClient.patch<ApiResponse<Note>>(`/notes/${noteId}/pin`);
@@ -150,7 +171,7 @@ export const useTogglePinNote = () => {
 
 export const useAddCollaborator = () => {
   const queryClient = useQueryClient();
-  
+
   return useMutation<Note, Error, { noteId: string; email: string }>({
     mutationFn: async ({ noteId, email }) => {
       const data = await apiClient.post<ApiResponse<Note>>(`/notes/${noteId}/collaborators`, { email });
@@ -166,7 +187,7 @@ export const useAddCollaborator = () => {
 
 export const useRemoveCollaborator = () => {
   const queryClient = useQueryClient();
-  
+
   return useMutation<Note, Error, { noteId: string; collaboratorId: string }>({
     mutationFn: async ({ noteId, collaboratorId }) => {
       const data = await apiClient.delete<ApiResponse<Note>>(`/notes/${noteId}/collaborators/${collaboratorId}`);
@@ -184,19 +205,16 @@ interface NoteSettings {
   notifications: {
     joinLeave: boolean;
     collaboratorChanges: boolean;
-    liveEdits: boolean;
-    cursorMoves: boolean;
   };
   realTime: {
     showCursors: boolean;
-    showSelections: boolean;
     showPresence: boolean;
   };
 }
 
 export const useUpdateNoteSettings = () => {
   const queryClient = useQueryClient();
-  
+
   return useMutation<Note, Error, { noteId: string; settings: Partial<NoteSettings> }>({
     mutationFn: async ({ noteId, settings }) => {
       const data = await apiClient.put<ApiResponse<Note>>(`/notes/${noteId}/settings`, { settings });

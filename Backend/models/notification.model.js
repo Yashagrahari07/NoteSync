@@ -48,5 +48,6 @@ const notificationSchema = new Schema({
 // Index for efficient queries
 notificationSchema.index({ userId: 1, createdAt: -1 });
 notificationSchema.index({ userId: 1, isRead: 1 });
+notificationSchema.index({ noteId: 1 });
 
 module.exports = mongoose.model("notification", notificationSchema);

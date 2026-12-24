@@ -1,4 +1,5 @@
-import { memo, useState } from 'react';
+import { memo, useState, useMemo } from 'react';
+import DOMPurify from 'dompurify';
 import { motion } from 'framer-motion';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -30,6 +31,10 @@ function VersionHistoryComponent({ noteId, open: controlledOpen, onOpenChange }:
   const { data: versions, isLoading } = useVersionHistory(noteId);
   const { data: previewData } = useVersion(noteId, previewVersion || 0);
   const restoreVersionMutation = useRestoreVersion();
+  const sanitizedPreviewContent = useMemo(
+    () => (previewData?.content ? DOMPurify.sanitize(previewData.content) : ''),
+    [previewData?.content]
+  );
 
   const handleRestore = async (version: number) => {
     if (!confirm(`Are you sure you want to restore this note to version ${version}? This action cannot be undone.`)) {
@@ -148,7 +153,7 @@ function VersionHistoryComponent({ noteId, open: controlledOpen, onOpenChange }:
                       <ScrollArea className="h-[400px] border rounded p-4">
                         <div
                           className="prose prose-sm max-w-none"
-                          dangerouslySetInnerHTML={{ __html: previewData.content }}
+                          dangerouslySetInnerHTML={{ __html: sanitizedPreviewContent }}
                         />
                       </ScrollArea>
                     </div>

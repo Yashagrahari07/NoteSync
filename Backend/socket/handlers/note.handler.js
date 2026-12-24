@@ -1,91 +1,135 @@
 const NoteService = require('../../services/note.service');
-const UserModel = require('../../models/user.model');
+const { assertNoteAccess, toBroadcastNote } = require('../../utils/noteAccess');
 const { socketRateLimit } = require('../middleware/rateLimit.middleware');
 
+const DEFAULT_NOTE_SETTINGS = {
+  notifications: {
+    joinLeave: true,
+    collaboratorChanges: true,
+    liveEdits: true,
+    cursorMoves: true
+  },
+  realTime: {
+    showCursors: true,
+    showSelections: true,
+    showPresence: true
+  }
+};
+
+const emitAccessError = (socket, error) => {
+  socket.emit('error', {
+    code: error.code || 'INTERNAL_ERROR',
+    message: error.status ? error.message : 'Error accessing note'
+  });
+};
+
+const serializeActiveUsers = (roomMap) => {
+  if (!roomMap) return [];
+  return Array.from(roomMap.entries()).map(([userId, entry]) => ({
+    userId,
+    fullname: entry.fullname
+  }));
+};
+
+// Map<noteIdStr, Map<userIdStr, { fullname: string, sockets: Set<socketId> }>>
+const addActiveSocket = (activeUsers, noteIdStr, userIdStr, fullname, socketId) => {
+  if (!activeUsers.has(noteIdStr)) {
+    activeUsers.set(noteIdStr, new Map());
+  }
+  const roomMap = activeUsers.get(noteIdStr);
+  const existing = roomMap.get(userIdStr);
+  const isFirstTab = !existing;
+
+  if (existing) {
+    existing.fullname = fullname;
+    existing.sockets.add(socketId);
+  } else {
+    roomMap.set(userIdStr, { fullname, sockets: new Set([socketId]) });
+  }
+
+  return { isFirstTab, activeUsersList: serializeActiveUsers(roomMap) };
+};
+
+const removeActiveSocket = (activeUsers, noteIdStr, socketId) => {
+  const roomMap = activeUsers.get(noteIdStr);
+  if (!roomMap) return null;
+
+  for (const [userIdStr, entry] of roomMap.entries()) {
+    if (!entry.sockets.has(socketId)) continue;
+
+    entry.sockets.delete(socketId);
+    const isLastTab = entry.sockets.size === 0;
+    const fullname = entry.fullname;
+
+    if (isLastTab) {
+      roomMap.delete(userIdStr);
+    }
+    if (roomMap.size === 0) {
+      activeUsers.delete(noteIdStr);
+    }
+
+    return {
+      userId: userIdStr,
+      fullname,
+      isLastTab,
+      activeUsersList: serializeActiveUsers(roomMap)
+    };
+  }
+
+  return null;
+};
+
 module.exports.handleJoinNote = async (socket, noteId, activeUsers, io) => {
+  const rateLimit = socketRateLimit(socket, 'joinNote');
+  if (!rateLimit.allowed) {
+    socket.emit('rateLimitExceeded', {
+      message: 'Too many join requests. Please slow down.',
+      retryAfter: rateLimit.retryAfter,
+      code: 'RATE_LIMIT_EXCEEDED'
+    });
+    return;
+  }
+
   try {
-    // Ensure noteId is a string for consistent room naming
+    await assertNoteAccess(noteId, socket.userId);
     const noteIdStr = noteId.toString();
-    
-    // Join the room
+    const userIdStr = socket.userId.toString();
+    const fullname = socket.user?.fullname || 'Unknown';
+
     socket.join(noteIdStr);
-    console.log(`Socket ${socket.id} joined room ${noteIdStr} for user ${socket.userId}`);
 
-    const user = await UserModel.findById(socket.userId);
-    if (!user) {
-      console.error(`User not found for socket ${socket.id}, userId: ${socket.userId}`);
-      return;
-    }
-
-    if (!activeUsers[noteIdStr]) {
-      activeUsers[noteIdStr] = [];
-    }
-
-    activeUsers[noteIdStr] = activeUsers[noteIdStr].filter(
-      (u) => u.socketId !== socket.id && u.userId.toString() !== socket.userId.toString()
+    const { isFirstTab, activeUsersList } = addActiveSocket(
+      activeUsers,
+      noteIdStr,
+      userIdStr,
+      fullname,
+      socket.id
     );
 
-    activeUsers[noteIdStr].push({
-      fullname: user.fullname,
-      socketId: socket.id,
-      userId: socket.userId,
+    io.to(noteIdStr).emit('userJoined', {
+      user: { fullname, userId: userIdStr },
+      activeUsers: activeUsersList,
     });
 
-    const activeUsersList = activeUsers[noteIdStr].map((u) => ({
-      fullname: u.fullname,
-      userId: u.userId.toString(),
-    }));
-
-    // Verify the room state matches activeUsers tracking
-    const room = io.sockets.adapter.rooms.get(noteIdStr);
-    const roomSize = room ? room.size : 0;
-    if (roomSize !== activeUsersList.length) {
-      console.warn(`Room size mismatch: room has ${roomSize} sockets but activeUsers has ${activeUsersList.length} users for note ${noteIdStr}`);
-    }
-
-    const eventData = {
-      user: { fullname: user.fullname, userId: socket.userId.toString() },
-      activeUsers: activeUsersList,
-    };
-    
-    // Emit to all users in the room (including the joining user)
-    // This ensures all clients have the same view of active users
-    io.to(noteIdStr).emit('userJoined', eventData);
-    console.log(`Emitted userJoined to room ${noteIdStr} with ${activeUsersList.length} active users: ${activeUsersList.map(u => u.fullname).join(', ')}`);
-
     const note = await NoteService.getNoteById(noteId, socket.userId);
-    
-    // Get note settings (with defaults if not present)
-    const noteSettings = note?.settings || {
-      notifications: {
-        joinLeave: true,
-        collaboratorChanges: true,
-        liveEdits: true,
-        cursorMoves: true
-      },
-      realTime: {
-        showCursors: true,
-        showSelections: true,
-        showPresence: true
-      }
-    };
+    const noteSettings = note?.settings || DEFAULT_NOTE_SETTINGS;
 
-    // Also send notification to other users (not the joining user)
-    if (noteSettings.notifications.joinLeave) {
+    if (isFirstTab && noteSettings.notifications.joinLeave) {
       socket.to(noteIdStr).emit('notification', {
         type: 'userJoined',
-        message: `${user.fullname} joined the note`,
-        userId: socket.userId.toString(),
-        userFullname: user.fullname,
+        message: `${fullname} joined the note`,
+        userId: userIdStr,
+        userFullname: fullname,
         timestamp: Date.now()
       });
     }
+
     if (note) {
       socket.emit('noteData', note);
     }
   } catch (error) {
-    console.error('Error joining note room:', error);
-    socket.emit('error', { message: 'Error joining note room' });
+    if (!error.status) console.error('Error joining note room:', error);
+    emitAccessError(socket, error);
   }
 };
 
@@ -101,155 +145,105 @@ module.exports.handleEditNote = async (socket, noteId, updatedFields, io) => {
   }
 
   try {
-    // Ensure socket is in the room (join if not already joined)
-    // This handles cases where editNote is emitted before joinNote completes
-    const rooms = Array.from(socket.rooms);
+    await assertNoteAccess(noteId, socket.userId);
     const noteIdStr = noteId.toString();
-    if (!rooms.includes(noteIdStr)) {
-      console.log(`Socket ${socket.id} not in room ${noteIdStr}, joining now...`);
+    if (!socket.rooms.has(noteIdStr)) {
       socket.join(noteIdStr);
     }
 
-    // Update note using service (handles permissions and validation)
     const updatedNote = await NoteService.updateNote(noteId, updatedFields, socket.userId);
     if (!updatedNote) {
-      socket.emit('error', { message: 'Note not found or unauthorized' });
+      socket.emit('error', { code: 'NOTE_NOT_FOUND', message: 'Note not found or unauthorized' });
       return;
     }
 
-    const user = await UserModel.findById(socket.userId);
-    if (!user) {
-      console.error(`User not found for socket ${socket.id}, userId: ${socket.userId}`);
-      return;
-    }
+    const userIdStr = socket.userId.toString();
+    const fullname = socket.user?.fullname || 'Unknown';
+    const noteSettings = updatedNote?.settings || DEFAULT_NOTE_SETTINGS;
+    const broadcastNote = toBroadcastNote(updatedNote);
 
-    // Get note settings (with defaults if not present)
-    const noteSettings = updatedNote?.settings || {
-      notifications: {
-        joinLeave: true,
-        collaboratorChanges: true,
-        liveEdits: true,
-        cursorMoves: true
-      },
-      realTime: {
-        showCursors: true,
-        showSelections: true,
-        showPresence: true
-      }
-    };
-
-    // Emit liveEdit to other users only
     socket.to(noteIdStr).emit('liveEdit', {
-      note: updatedNote,
-      editor: { fullname: user.fullname, userId: socket.userId.toString() },
+      note: broadcastNote,
+      editor: { fullname, userId: userIdStr },
       timestamp: Date.now()
     });
 
     if (noteSettings.notifications.liveEdits) {
       socket.to(noteIdStr).emit('notification', {
         type: 'liveEdit',
-        message: `${user.fullname} is editing the note`,
-        userId: socket.userId.toString(),
-        userFullname: user.fullname,
+        message: `${fullname} is editing the note`,
+        userId: userIdStr,
+        userFullname: fullname,
         timestamp: Date.now()
       });
     }
 
-    // Emit noteUpdated to ALL users in the room (including sender)
-    // This is the primary sync mechanism - full content updates
-    // Include author metadata so frontend can differentiate save vs sync
-    const room = io.sockets.adapter.rooms.get(noteIdStr);
-    if (room) {
-      console.log(`Broadcasting noteUpdated to ${room.size} users in room ${noteIdStr}`);
-      io.to(noteIdStr).emit('noteUpdated', {
-        ...updatedNote,
-        savedBy: socket.userId.toString(),
-        savedAt: updatedNote.updatedOn,
-      });
+    const syncPayload = {
+      ...broadcastNote,
+      savedBy: userIdStr,
+      savedAt: updatedNote.updatedOn,
+    };
+
+    if (io.sockets.adapter.rooms.get(noteIdStr)) {
+      io.to(noteIdStr).emit('noteUpdated', syncPayload);
     } else {
-      console.warn(`Room ${noteIdStr} does not exist or is empty`);
-      // Still emit to the sender as fallback
-      socket.emit('noteUpdated', {
-        ...updatedNote,
-        savedBy: socket.userId.toString(),
-        savedAt: updatedNote.updatedOn,
-      });
+      socket.emit('noteUpdated', syncPayload);
     }
   } catch (error) {
-    console.error('Error updating note:', error);
-    socket.emit('error', { message: 'Error updating the note' });
+    if (!error.status) console.error('Error updating note:', error);
+    emitAccessError(socket, error);
   }
 };
 
 module.exports.handleLeaveNote = async (socket, noteId, activeUsers, io) => {
-  const noteIdStr = noteId.toString();
-  socket.leave(noteIdStr);
+  try {
+    if (!noteId) return;
+    const noteIdStr = noteId.toString();
+    socket.leave(noteIdStr);
 
-  // Clean up cursor position
-  const cursorHandlers = require('./cursor.handler');
-  await cursorHandlers.handleCursorCleanup(socket, noteIdStr, io);
-
-  if (activeUsers[noteIdStr]) {
-    const leavingUser = activeUsers[noteIdStr].find(
-      (user) => user.socketId === socket.id
-    );
-
-    if (leavingUser) {
-      activeUsers[noteIdStr] = activeUsers[noteIdStr].filter(
-        (user) => user.socketId !== socket.id
-      );
-
-      const eventData = {
-        user: { fullname: leavingUser.fullname, userId: leavingUser.userId.toString() },
-        activeUsers: activeUsers[noteIdStr].map(u => ({ fullname: u.fullname, userId: u.userId.toString() }))
-      };
-      io.to(noteIdStr).emit('userLeft', eventData);
+    const result = removeActiveSocket(activeUsers, noteIdStr, socket.id);
+    if (result && result.isLastTab) {
+      io.to(noteIdStr).emit('userLeft', {
+        user: { fullname: result.fullname, userId: result.userId },
+        activeUsers: result.activeUsersList
+      });
 
       io.to(noteIdStr).emit('notification', {
         type: 'userLeft',
-        message: `${leavingUser.fullname} left the note`,
-        userId: leavingUser.userId,
-        userFullname: leavingUser.fullname,
+        message: `${result.fullname} left the note`,
+        userId: result.userId,
+        userFullname: result.fullname,
         timestamp: Date.now()
       });
     }
+  } catch (error) {
+    console.error('Error leaving note room:', error);
   }
 };
 
 module.exports.handleDisconnect = async (socket, activeUsers, io) => {
-  const cursorHandlers = require('./cursor.handler');
-  
-  for (const noteId in activeUsers) {
-    const disconnectedUser = activeUsers[noteId].find(
-      (user) => user.socketId === socket.id
-    );
+  try {
+    for (const noteIdStr of Array.from(activeUsers.keys())) {
+      const result = removeActiveSocket(activeUsers, noteIdStr, socket.id);
+      if (result && result.isLastTab) {
+        if (result.activeUsersList.length > 0) {
+          io.to(noteIdStr).emit('userLeft', {
+            user: { fullname: result.fullname, userId: result.userId },
+            activeUsers: result.activeUsersList
+          });
 
-    if (disconnectedUser) {
-      const noteIdStr = noteId.toString();
-      // Clean up cursor position
-      await cursorHandlers.handleCursorCleanup(socket, noteIdStr, io);
-      
-      activeUsers[noteId] = activeUsers[noteId].filter(
-        (user) => user.socketId !== socket.id
-      );
-
-      if (activeUsers[noteId].length === 0) {
-        delete activeUsers[noteId];
-      } else {
-        io.to(noteIdStr).emit('userLeft', {
-          user: { fullname: disconnectedUser.fullname, userId: disconnectedUser.userId.toString() },
-          activeUsers: activeUsers[noteId].map(u => ({ fullname: u.fullname, userId: u.userId.toString() }))
-        });
-
-        io.to(noteIdStr).emit('notification', {
-          type: 'userLeft',
-          message: `${disconnectedUser.fullname} disconnected`,
-          userId: disconnectedUser.userId,
-          userFullname: disconnectedUser.fullname,
-          timestamp: Date.now()
-        });
+          io.to(noteIdStr).emit('notification', {
+            type: 'userLeft',
+            message: `${result.fullname} disconnected`,
+            userId: result.userId,
+            userFullname: result.fullname,
+            timestamp: Date.now()
+          });
+        }
       }
     }
+  } catch (error) {
+    console.error('Error handling socket disconnect:', error);
   }
 };
 

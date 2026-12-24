@@ -2,6 +2,8 @@ export interface Note {
   _id: string;
   title: string;
   content: string;
+  plainText?: string;
+  collabEngine?: 'legacy' | 'yjs';
   description?: string;
   userId: string;
   tags?: string[];
@@ -25,12 +27,9 @@ export interface Note {
     notifications: {
       joinLeave: boolean;
       collaboratorChanges: boolean;
-      liveEdits: boolean;
-      cursorMoves: boolean;
     };
     realTime: {
       showCursors: boolean;
-      showSelections: boolean;
       showPresence: boolean;
     };
   };

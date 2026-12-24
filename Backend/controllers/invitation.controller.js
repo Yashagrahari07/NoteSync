@@ -1,7 +1,7 @@
 const PendingInvitation = require('../models/pendingInvitation.model');
 const Note = require('../models/note.model');
 const NotificationModel = require('../models/notification.model');
-const userModel = require('../models/user.model');
+const { toBroadcastNote } = require('../utils/noteAccess');
 
 class InvitationController {
     // Accept a collaboration invitation
@@ -10,11 +10,12 @@ class InvitationController {
             const { invitationId } = req.params;
             const userId = req.user._id;
 
-            const invitation = await PendingInvitation.findOne({
-                _id: invitationId,
-                inviteeId: userId,
-                status: 'pending'
-            });
+            // Atomically claim the pending invitation to prevent double-accept/accept-reject races
+            const invitation = await PendingInvitation.findOneAndUpdate(
+                { _id: invitationId, inviteeId: userId, status: 'pending' },
+                { $set: { status: 'accepted' } },
+                { new: true }
+            );
 
             if (!invitation) {
                 return res.status(404).json({
@@ -23,37 +24,33 @@ class InvitationController {
                 });
             }
 
-            // Add user as collaborator to the note
-            const note = await Note.findById(invitation.noteId);
-            if (!note) {
-                // Note was deleted, clean up invitation
-                await PendingInvitation.findByIdAndDelete(invitationId);
-                return res.status(404).json({
-                    success: false,
-                    error: { message: 'Note no longer exists' }
-                });
-            }
-
-            // Check if already a collaborator
-            const isAlreadyCollaborator = note.collaborators.some(
-                c => c.userId.toString() === userId.toString()
+            // Atomically add collaborator if not already present
+            const updatedNote = await Note.findOneAndUpdate(
+                { _id: invitation.noteId, 'collaborators.userId': { $ne: userId } },
+                {
+                    $push: {
+                        collaborators: {
+                            userId: req.user._id,
+                            email: req.user.email,
+                            fullname: req.user.fullname
+                        }
+                    }
+                },
+                { new: true }
             );
 
-            if (!isAlreadyCollaborator) {
-                const user = await userModel.findById(userId);
-                note.collaborators.push({
-                    userId: user._id,
-                    email: user.email,
-                    fullname: user.fullname
-                });
-                await note.save();
+            if (!updatedNote) {
+                const noteExists = await Note.exists({ _id: invitation.noteId });
+                if (!noteExists) {
+                    await PendingInvitation.findByIdAndDelete(invitationId);
+                    return res.status(404).json({
+                        success: false,
+                        error: { message: 'Note no longer exists' }
+                    });
+                }
             }
 
-            // Update invitation status
-            invitation.status = 'accepted';
-            await invitation.save();
-
-            // Delete the notification
+            // Delete the invite notification
             await NotificationModel.deleteOne({
                 invitationId: invitationId,
                 userId: userId
@@ -69,6 +66,29 @@ class InvitationController {
                 noteTitle: invitation.noteTitle,
                 noteOwner: invitation.inviterName
             });
+
+            // Authoritative server-side broadcast to the note room
+            const io = req.app.get('io');
+            if (io && updatedNote) {
+                const noteIdStr = invitation.noteId.toString();
+                const collaborator = {
+                    userId: req.user._id.toString(),
+                    email: req.user.email,
+                    fullname: req.user.fullname
+                };
+                io.to(noteIdStr).emit('collaboratorAdded', {
+                    note: toBroadcastNote(updatedNote),
+                    collaborator,
+                    timestamp: Date.now()
+                });
+                io.to(noteIdStr).emit('notification', {
+                    type: 'collaboratorAdded',
+                    message: `${collaborator.fullname} was added as a collaborator`,
+                    userId: collaborator.userId,
+                    userFullname: collaborator.fullname,
+                    timestamp: Date.now()
+                });
+            }
 
             res.status(200).json({
                 success: true,
@@ -93,11 +113,12 @@ class InvitationController {
             const { invitationId } = req.params;
             const userId = req.user._id;
 
-            const invitation = await PendingInvitation.findOne({
-                _id: invitationId,
-                inviteeId: userId,
-                status: 'pending'
-            });
+            // Atomically claim the pending invitation to prevent accept-reject races
+            const invitation = await PendingInvitation.findOneAndUpdate(
+                { _id: invitationId, inviteeId: userId, status: 'pending' },
+                { $set: { status: 'rejected' } },
+                { new: true }
+            );
 
             if (!invitation) {
                 return res.status(404).json({
@@ -105,10 +126,6 @@ class InvitationController {
                     error: { message: 'Invitation not found or already processed' }
                 });
             }
-
-            // Update invitation status
-            invitation.status = 'rejected';
-            await invitation.save();
 
             // Delete the notification
             await NotificationModel.deleteOne({

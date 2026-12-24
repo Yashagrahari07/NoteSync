@@ -1,4 +1,4 @@
-import { memo, useMemo, useState, useCallback } from 'react';
+import { memo, useMemo, useState, useCallback, useEffect, useRef } from 'react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -31,36 +31,55 @@ function NoteMetadataComponent({
 }: NoteMetadataProps) {
   const [localDescription, setLocalDescription] = useState(description);
   const [isSavingDescription, setIsSavingDescription] = useState(false);
+  const lastSavedDescriptionRef = useRef(description);
+  const savingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Update local state when prop changes
-  useMemo(() => {
+  // Sync local description from prop changes
+  useEffect(() => {
     setLocalDescription(description || '');
   }, [description]);
+
+  // Reset saved baseline when switching notes
+  useEffect(() => {
+    lastSavedDescriptionRef.current = description || '';
+  }, [note._id]);
 
   const handleDescriptionChange = useCallback((value: string) => {
     setLocalDescription(value);
     onDescriptionChange?.(value);
   }, [onDescriptionChange]);
 
-  const debouncedSave = useDebouncedCallback((value: string) => {
-    if (onDescriptionSave && value !== description) {
+  const saveIfChanged = useCallback((value: string) => {
+    if (onDescriptionSave && value !== lastSavedDescriptionRef.current) {
+      lastSavedDescriptionRef.current = value;
       setIsSavingDescription(true);
       onDescriptionSave(value);
-      setTimeout(() => setIsSavingDescription(false), 500);
+      if (savingTimerRef.current) clearTimeout(savingTimerRef.current);
+      savingTimerRef.current = setTimeout(() => setIsSavingDescription(false), 500);
     }
-  }, 1000);
+  }, [onDescriptionSave]);
+
+  const debouncedSave = useDebouncedCallback(saveIfChanged, 1000);
+
+  useEffect(() => {
+    return () => {
+      debouncedSave.cancel();
+      if (savingTimerRef.current) clearTimeout(savingTimerRef.current);
+    };
+  }, [note._id, debouncedSave]);
 
   const handleDescriptionBlur = useCallback(() => {
-    if (localDescription !== description && onDescriptionSave) {
-      setIsSavingDescription(true);
-      onDescriptionSave(localDescription);
-      setTimeout(() => setIsSavingDescription(false), 500);
-    }
-  }, [localDescription, description, onDescriptionSave]);
-  // Calculate statistics
+    debouncedSave.cancel();
+    saveIfChanged(localDescription);
+  }, [localDescription, debouncedSave, saveIfChanged]);
+  // Calculate statistics (preserve spaces between HTML block tags)
   const stats = useMemo(() => {
-    const textContent = content.replace(/<[^>]*>/g, '').trim();
-    const words = textContent.split(/\s+/).filter(word => word.length > 0);
+    const textContent = content
+      .replace(/<\/?(p|div|li|br|h[1-6]|blockquote|pre)[^>]*>/gi, ' ')
+      .replace(/<[^>]*>/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const words = textContent ? textContent.split(' ') : [];
     const wordCount = words.length;
     const charCount = textContent.length;
     const charCountNoSpaces = textContent.replace(/\s/g, '').length;

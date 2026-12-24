@@ -1,9 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { apiClient } from '@/lib/queryClient';
+import { apiClient, queryClient } from '@/lib/queryClient';
+import { disconnectSocketClient } from '@/lib/socketClient';
 import { useAuthStore } from '@/stores/auth.store';
 import type { AuthResponse, User } from '@/types/user.types';
 import type { ApiResponse } from '@/types/api.types';
-import { setCookie } from '@/lib/utils';
 
 interface LoginCredentials {
   email: string;
@@ -34,7 +34,6 @@ export const useLogin = () => {
     },
     onSuccess: (data) => {
       useAuthStore.getState().setAuth(data.user, data.accessToken);
-      setCookie('authToken', data.accessToken, 7);
     },
   });
 };
@@ -91,7 +90,8 @@ export const useChangePassword = () => {
       return data;
     },
     onSuccess: () => {
-      // Password changed, user needs to login again
+      disconnectSocketClient();
+      queryClient.clear();
       clearAuth();
     },
   });
@@ -106,6 +106,8 @@ export const useDeleteAccount = () => {
       return data;
     },
     onSuccess: () => {
+      disconnectSocketClient();
+      queryClient.clear();
       clearAuth();
     },
   });
@@ -119,6 +121,8 @@ export const useLogout = () => {
       await apiClient.post('/users/logout');
     },
     onSuccess: () => {
+      disconnectSocketClient();
+      queryClient.clear();
       clearAuth();
     },
   });
